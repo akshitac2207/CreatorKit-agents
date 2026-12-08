@@ -1,0 +1,106 @@
+"""A stand-in for the plan crew that makes no model calls (USE_FAKE_CREW=true).
+
+It returns a believable week built from the job's own niche, goal and platforms, after a
+short delay, so screens can show queued -> running -> done without spending quota.
+"""
+
+import re
+import time
+
+from app.crew import PlanRunner
+from app.schemas import DAYS_PER_PLAN, PlanInput, PostDraft, WeekPlan
+
+# (idea, hook, script) templates; {niche} and {goal} are filled from the job input.
+_DAYS = [
+    (
+        "The 5-minute starter routine for {niche}",
+        "You don't need an hour. You need five minutes.",
+        "Here's the routine I'd give anyone starting out in {niche}. Three steps, five "
+        "minutes, no excuses. Step one sets the tone, step two does the work, step three "
+        "locks it in.",
+    ),
+    (
+        "Behind the scenes: a real day in {niche}",
+        "This is what it actually looks like. No filter.",
+        "People see the highlight reel, so here's the messy middle. What went wrong today, "
+        "what I fixed, and the one thing I'd do differently next time.",
+    ),
+    (
+        "3 myths about {niche} that waste your time",
+        "Myth number two is the one everyone believes.",
+        "Myth one sounds smart but slows you down. Myth two is everywhere and simply wrong. "
+        "Myth three is why most people quit. Here's what to do instead of each.",
+    ),
+    (
+        "Before and after: one small change in {niche}",
+        "One change. Two weeks. Here's the difference.",
+        "Two weeks ago I changed one habit. Here's the before, here's the after, and here's "
+        "exactly how you can copy it starting tomorrow.",
+    ),
+    (
+        "Answering your top question about {niche}",
+        "You asked this more than anything else, so here's the answer.",
+        "The most common question in my comments this week. The short answer, the honest "
+        "answer, and the mistake to avoid while you figure it out.",
+    ),
+    (
+        "My go-to tools for {niche}",
+        "Everything I actually use. Nothing sponsored.",
+        "These are the tools I reach for every week, why each one earned its spot, and the "
+        "cheap alternative if you're just getting started.",
+    ),
+    (
+        "Weekly check-in: progress toward {goal}",
+        "Here's where I'm at, and what's next.",
+        "Honest update on my goal: {goal}. What worked this week, what didn't, and the one "
+        "focus for next week. Tell me yours in the comments.",
+    ),
+]
+
+_CTAS = [
+    "Follow for a new idea every day this week.",
+    "Save this so you can come back to it.",
+    "Comment your biggest question below.",
+    "Share this with someone who needs it.",
+]
+
+
+def _hashtags(niche: str) -> list[str]:
+    words = [w for w in re.findall(r"[A-Za-z0-9]+", niche.lower()) if len(w) > 3]
+    tags = list(words[:3])
+    if len(words) >= 2:
+        tags.append("".join(words[:2]))
+    return [*tags, "contentcreator", "dailytips"]
+
+
+def fake_week(plan_input: PlanInput) -> WeekPlan:
+    platforms = plan_input.platforms or ["tiktok"]
+    tags = _hashtags(plan_input.niche)
+    posts = []
+    for day in range(1, DAYS_PER_PLAN + 1):
+        idea, hook, script = (
+            text.format(niche=plan_input.niche, goal=plan_input.goal) for text in _DAYS[day - 1]
+        )
+        platform = platforms[(day - 1) % len(platforms)]
+        posts.append(
+            PostDraft(
+                day=day,
+                platform=platform,
+                idea=idea,
+                hook=hook,
+                script=script,
+                call_to_action=_CTAS[(day - 1) % len(_CTAS)],
+                caption=f"{idea}. Part of this week's plan toward: {plan_input.goal}.",
+                hashtags=tags,
+            )
+        )
+    return WeekPlan(posts=posts)
+
+
+def make_fake_plan_runner(delay_seconds: float) -> PlanRunner:
+    def run(plan_input: PlanInput) -> WeekPlan:
+        if delay_seconds > 0:
+            time.sleep(delay_seconds)
+        return fake_week(plan_input)
+
+    return run

@@ -1,0 +1,101 @@
+from datetime import timedelta
+
+from bson import ObjectId
+
+from app.jobs import claim_next_job, process_next_job
+
+STALE = timedelta(minutes=15)
+
+
+def test_claims_the_oldest_queued_plan_job(db, make_job):
+    newer = make_job(age=timedelta(minutes=1))
+    older = make_job(age=timedelta(minutes=5))
+
+    job = claim_next_job(db, STALE)
+
+    assert job["_id"] == older["_id"]
+    assert job["status"] == "running"
+    assert db.jobs.find_one({"_id": newer["_id"]})["status"] == "queued"
+
+
+def test_skips_job_types_it_cannot_run(db, make_job):
+    make_job(type_="repurpose")
+    assert claim_next_job(db, STALE) is None
+
+
+def test_does_not_take_a_fresh_running_job(db, make_job):
+    make_job(status="running", updated_age=timedelta(minutes=1))
+    assert claim_next_job(db, STALE) is None
+
+
+def test_reclaims_a_stale_running_job(db, make_job):
+    stuck = make_job(status="running", age=timedelta(hours=1), updated_age=timedelta(minutes=30))
+    assert claim_next_job(db, STALE)["_id"] == stuck["_id"]
+
+
+def test_ignores_finished_jobs(db, make_job):
+    make_job(status="done")
+    make_job(status="failed")
+    assert claim_next_job(db, STALE) is None
+
+
+def test_returns_none_when_queue_is_empty(db, fake_runner):
+    assert process_next_job(db, fake_runner, STALE) is None
+
+
+def test_successful_job_writes_result_and_posts(db, make_job, fake_runner):
+    job = make_job()
+
+    assert process_next_job(db, fake_runner, STALE) == "done"
+
+    stored = db.jobs.find_one({"_id": job["_id"]})
+    assert stored["status"] == "done"
+    assert stored["updatedAt"] > job["updatedAt"]
+    result_posts = stored["result"]["posts"]
+    assert [p["day"] for p in result_posts] == [1, 2, 3, 4, 5, 6, 7]
+    assert result_posts[0]["hashtags"] == ["#fitness", "#HomeWorkout"]
+
+    posts = list(db.posts.find({"jobId": job["_id"]}).sort("createdAt", 1))
+    assert len(posts) == 7
+    first = db.posts.find_one({"_id": ObjectId(result_posts[0]["postId"])})
+    assert first["userId"] == job["userId"]
+    assert first["status"] == "draft"
+    assert first["hook"] == "Hook 1"
+    assert first["script"] == "Script 1\n\nCTA: Follow for more"
+    assert first["hashtags"] == ["#fitness", "#HomeWorkout"]
+
+    assert fake_runner.calls[0].niche == "Home fitness"
+
+
+def test_reprocessing_replaces_earlier_posts(db, make_job, fake_runner):
+    job = make_job(status="running", age=timedelta(hours=1), updated_age=timedelta(minutes=30))
+    db.posts.insert_one({"jobId": job["_id"], "idea": "left over from a crashed run"})
+
+    process_next_job(db, fake_runner, STALE)
+
+    assert db.posts.count_documents({"jobId": job["_id"]}) == 7
+    assert db.posts.count_documents({"idea": "left over from a crashed run"}) == 0
+
+
+def test_crew_failure_marks_job_failed(db, make_job):
+    job = make_job()
+
+    def broken(_plan_input):
+        raise RuntimeError("model overloaded")
+
+    assert process_next_job(db, broken, STALE) == "failed"
+
+    stored = db.jobs.find_one({"_id": job["_id"]})
+    assert stored["status"] == "failed"
+    assert stored["result"] == {"error": "RuntimeError: model overloaded"}
+    assert db.posts.count_documents({}) == 0
+
+
+def test_invalid_input_fails_without_running_the_crew(db, make_job, fake_runner):
+    job = make_job(input_={"niche": "", "goal": "x"})
+
+    assert process_next_job(db, fake_runner, STALE) == "failed"
+
+    stored = db.jobs.find_one({"_id": job["_id"]})
+    assert stored["result"]["error"].startswith("Invalid job input")
+    assert fake_runner.calls == []

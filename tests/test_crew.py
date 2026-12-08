@@ -1,0 +1,42 @@
+from app.crew import build_llm, build_plan_crew
+from app.schemas import IdeaList, PostDraft, ScriptList, WeekPlan
+
+
+def test_plan_crew_runs_three_agents_in_order():
+    crew = build_plan_crew(build_llm("gemini/gemini-3.8-flash", "test-key", 16000))
+
+    assert [a.role for a in crew.agents] == ["Trend-scout", "Script-writer", "Caption agent"]
+    ideas, scripts, captions = crew.tasks
+    assert [t.agent.role for t in crew.tasks] == ["Trend-scout", "Script-writer", "Caption agent"]
+    assert (ideas.output_pydantic, scripts.output_pydantic, captions.output_pydantic) == (
+        IdeaList,
+        ScriptList,
+        WeekPlan,
+    )
+    assert scripts.context == [ideas]
+    assert captions.context == [ideas, scripts]
+    assert "{niche}" in ideas.description
+
+
+def test_llm_uses_gemini_with_the_given_key_and_token_cap(monkeypatch):
+    monkeypatch.setenv("GOOGLE_API_KEY", "should-not-be-used")
+    llm = build_llm("gemini/gemini-3.8-flash", "gemini-key", 16000)
+
+    assert type(llm).__name__ == "GeminiCompletion"
+    assert llm.model == "gemini-3.8-flash"
+    assert llm.api_key == "gemini-key"
+    assert llm.max_output_tokens == 16000
+
+
+def test_hashtags_are_normalised():
+    post = PostDraft(
+        day=1,
+        platform="tiktok",
+        idea="i",
+        hook="h",
+        script="s",
+        call_to_action="c",
+        caption="c",
+        hashtags=[" #home workout", "HomeWorkout", "", "#fitness"],
+    )
+    assert post.hashtags == ["#homeworkout", "#fitness"]

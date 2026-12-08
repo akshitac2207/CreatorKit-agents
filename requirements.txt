@@ -1,0 +1,5 @@
+crewai[google-genai]==1.15.50
+fastapi==0.165.2
+uvicorn==0.56.0
+pymongo==4.20.2
+python-dotenv==1.2.4
