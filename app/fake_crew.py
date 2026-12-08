@@ -1,13 +1,14 @@
 """A stand-in for the plan crew that makes no model calls (USE_FAKE_CREW=true).
 
 It returns a believable week built from the job's own niche, goal and platforms, after a
-short delay, so screens can show queued -> running -> done without spending quota.
+short delay split across the three steps, so screens can show queued -> each agent -> done
+without spending quota.
 """
 
 import re
 import time
 
-from app.crew import PlanRunner
+from app.crew import PLAN_STEPS, PlanRunner, StepReporter
 from app.schemas import DAYS_PER_PLAN, PlanInput, PostDraft, WeekPlan
 
 # (idea, hook, script) templates; {niche} and {goal} are filled from the job input.
@@ -98,9 +99,11 @@ def fake_week(plan_input: PlanInput) -> WeekPlan:
 
 
 def make_fake_plan_runner(delay_seconds: float) -> PlanRunner:
-    def run(plan_input: PlanInput) -> WeekPlan:
-        if delay_seconds > 0:
-            time.sleep(delay_seconds)
+    def run(plan_input: PlanInput, on_step: StepReporter = lambda _step: None) -> WeekPlan:
+        for step in PLAN_STEPS:
+            on_step(step)
+            if delay_seconds > 0:
+                time.sleep(delay_seconds / len(PLAN_STEPS))
         return fake_week(plan_input)
 
     return run

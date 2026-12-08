@@ -6,7 +6,29 @@ from crewai import LLM, Agent, Crew, Process, Task
 
 from app.schemas import DAYS_PER_PLAN, IdeaList, PlanInput, ScriptList, WeekPlan
 
-PlanRunner = Callable[[PlanInput], WeekPlan]
+# Progress keys for the plan crew, in run order; the web app shows one row per step.
+PLAN_STEPS = ("trend-scout", "script-writer", "caption")
+
+# Called with a PLAN_STEPS key when that step starts.
+StepReporter = Callable[[str], None]
+PlanRunner = Callable[[PlanInput, StepReporter], WeekPlan]
+
+
+def _ignore_step(_step: str) -> None:
+    pass
+
+
+def _next_step_callback(on_step: StepReporter) -> Callable[[object], None]:
+    """A Crew task_callback that reports the next step each time a task finishes."""
+    finished = 0
+
+    def callback(_task_output: object) -> None:
+        nonlocal finished
+        finished += 1
+        if finished < len(PLAN_STEPS):
+            on_step(PLAN_STEPS[finished])
+
+    return callback
 
 
 def build_llm(model: str, api_key: str, max_tokens: int) -> LLM:
@@ -14,7 +36,7 @@ def build_llm(model: str, api_key: str, max_tokens: int) -> LLM:
     return LLM(model=model, api_key=api_key, max_output_tokens=max_tokens)
 
 
-def build_plan_crew(llm: LLM) -> Crew:
+def build_plan_crew(llm: LLM, on_step: StepReporter = _ignore_step) -> Crew:
     trend_scout = Agent(
         role="Trend-scout",
         goal="Find a week of timely, specific post ideas that fit the creator's niche and goal.",
@@ -84,6 +106,7 @@ def build_plan_crew(llm: LLM) -> Crew:
         agents=[trend_scout, script_writer, caption_writer],
         tasks=[ideas, scripts, captions],
         process=Process.sequential,
+        task_callback=_next_step_callback(on_step),
         verbose=False,
     )
 
@@ -91,8 +114,9 @@ def build_plan_crew(llm: LLM) -> Crew:
 def make_plan_runner(model: str, api_key: str, max_tokens: int) -> PlanRunner:
     llm = build_llm(model, api_key, max_tokens)
 
-    def run(plan_input: PlanInput) -> WeekPlan:
-        crew = build_plan_crew(llm)
+    def run(plan_input: PlanInput, on_step: StepReporter = _ignore_step) -> WeekPlan:
+        crew = build_plan_crew(llm, on_step)
+        on_step(PLAN_STEPS[0])
         output = crew.kickoff(
             inputs={
                 "niche": plan_input.niche,

@@ -35,3 +35,9 @@ def test_fake_runner_waits_then_returns_a_week():
 
     assert time.monotonic() - started >= 0.2
     assert len(plan.posts) == DAYS_PER_PLAN
+
+
+def test_fake_runner_reports_each_step():
+    steps = []
+    make_fake_plan_runner(delay_seconds=0)(PROFILE, steps.append)
+    assert steps == ["trend-scout", "script-writer", "caption"]

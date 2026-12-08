@@ -1,4 +1,4 @@
-from app.crew import build_llm, build_plan_crew
+from app.crew import PLAN_STEPS, build_llm, build_plan_crew
 from app.schemas import IdeaList, PostDraft, ScriptList, WeekPlan
 
 
@@ -40,3 +40,13 @@ def test_hashtags_are_normalised():
         hashtags=[" #home workout", "HomeWorkout", "", "#fitness"],
     )
     assert post.hashtags == ["#homeworkout", "#fitness"]
+
+
+def test_crew_reports_the_next_step_as_each_task_finishes():
+    steps = []
+    crew = build_plan_crew(build_llm("gemini/gemini-3.8-flash", "test-key", 16000), steps.append)
+
+    for _ in crew.tasks:
+        crew.task_callback(object())
+
+    assert steps == list(PLAN_STEPS[1:])

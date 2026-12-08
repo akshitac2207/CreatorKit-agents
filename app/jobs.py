@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from pymongo import ReturnDocument
 from pymongo.database import Database
 
-from app.crew import PlanRunner
+from app.crew import PLAN_STEPS, PlanRunner
 from app.schemas import PlanInput, WeekPlan
 
 log = logging.getLogger(__name__)
@@ -18,6 +18,28 @@ SUPPORTED_TYPES = ["plan"]
 
 def now() -> datetime:
     return datetime.now(UTC)
+
+
+def _progress(step: str | None, completed: list[str]) -> dict:
+    """jobs.progress: the step running now (None when idle or finished) and those done."""
+    return {"step": step, "completed": completed}
+
+
+def _step_reporter(db: Database, job: dict):
+    """Writes jobs.progress as the crew moves between steps; also refreshes updatedAt,
+    so a long-running job is not mistaken for a stale one."""
+
+    def report(step: str) -> None:
+        completed = list(PLAN_STEPS[: PLAN_STEPS.index(step)]) if step in PLAN_STEPS else []
+        try:
+            db.jobs.update_one(
+                {"_id": job["_id"], "status": "running"},
+                {"$set": {"progress": _progress(step, completed), "updatedAt": now()}},
+            )
+        except Exception:  # noqa: BLE001 - progress is best effort; never fail the job over it
+            log.warning("Could not record progress for job %s", job["_id"], exc_info=True)
+
+    return report
 
 
 def claim_next_job(db: Database, stale_after: timedelta) -> dict | None:
@@ -34,7 +56,7 @@ def claim_next_job(db: Database, stale_after: timedelta) -> dict | None:
                 {"status": "running", "updatedAt": {"$lt": current - stale_after}},
             ],
         },
-        {"$set": {"status": "running", "updatedAt": current}},
+        {"$set": {"status": "running", "progress": _progress(None, []), "updatedAt": current}},
         sort=[("createdAt", 1)],
         return_document=ReturnDocument.AFTER,
     )
@@ -58,10 +80,11 @@ def _post_document(job: dict, draft, timestamp: datetime) -> dict:
 
 
 def _finish(db: Database, job: dict, status: str, result: dict) -> None:
-    db.jobs.update_one(
-        {"_id": job["_id"], "status": "running"},
-        {"$set": {"status": status, "result": result, "updatedAt": now()}},
-    )
+    update = {"status": status, "result": result, "updatedAt": now()}
+    if status == "done":
+        update["progress"] = _progress(None, list(PLAN_STEPS))
+    # On failure progress is kept, so it shows which step the crew stopped at.
+    db.jobs.update_one({"_id": job["_id"], "status": "running"}, {"$set": update})
 
 
 def process_plan_job(db: Database, job: dict, run_plan: PlanRunner) -> str:
@@ -73,7 +96,7 @@ def process_plan_job(db: Database, job: dict, run_plan: PlanRunner) -> str:
         return "failed"
 
     try:
-        plan: WeekPlan = run_plan(plan_input)
+        plan: WeekPlan = run_plan(plan_input, _step_reporter(db, job))
     except Exception as err:  # noqa: BLE001 - any crew/LLM failure fails the job, not the worker
         log.exception("Plan job %s failed", job["_id"])
         _finish(db, job, "failed", {"error": f"{type(err).__name__}: {err}"})

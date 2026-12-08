@@ -69,9 +69,12 @@ def fake_week(plan_input: PlanInput) -> WeekPlan:
 def fake_runner():
     calls = []
 
-    def run(plan_input: PlanInput) -> WeekPlan:
+    def run(plan_input: PlanInput, on_step) -> WeekPlan:
         calls.append(plan_input)
+        for step in run.steps:
+            on_step(step)
         return fake_week(plan_input)
 
     run.calls = calls
+    run.steps = ["trend-scout", "script-writer", "caption"]
     return run

@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from bson import ObjectId
 
+from app.fake_crew import fake_week
 from app.jobs import claim_next_job, process_next_job
 
 STALE = timedelta(minutes=15)
@@ -80,7 +81,9 @@ def test_reprocessing_replaces_earlier_posts(db, make_job, fake_runner):
 def test_crew_failure_marks_job_failed(db, make_job):
     job = make_job()
 
-    def broken(_plan_input):
+    def broken(_plan_input, on_step):
+        on_step("trend-scout")
+        on_step("script-writer")
         raise RuntimeError("model overloaded")
 
     assert process_next_job(db, broken, STALE) == "failed"
@@ -88,6 +91,8 @@ def test_crew_failure_marks_job_failed(db, make_job):
     stored = db.jobs.find_one({"_id": job["_id"]})
     assert stored["status"] == "failed"
     assert stored["result"] == {"error": "RuntimeError: model overloaded"}
+    # Progress is kept, so the UI can say which agent stopped.
+    assert stored["progress"] == {"step": "script-writer", "completed": ["trend-scout"]}
     assert db.posts.count_documents({}) == 0
 
 
@@ -99,3 +104,46 @@ def test_invalid_input_fails_without_running_the_crew(db, make_job, fake_runner)
     stored = db.jobs.find_one({"_id": job["_id"]})
     assert stored["result"]["error"].startswith("Invalid job input")
     assert fake_runner.calls == []
+
+
+def test_claiming_resets_progress(db, make_job):
+    job = make_job()
+    db.jobs.update_one({"_id": job["_id"]}, {"$set": {"progress": {"step": "caption"}}})
+    claimed = claim_next_job(db, STALE)
+    assert claimed["progress"] == {"step": None, "completed": []}
+
+
+def test_progress_is_recorded_as_each_step_starts(db, make_job):
+    job = make_job()
+    seen = []
+
+    def runner(plan_input, on_step):
+        for step in ("trend-scout", "script-writer", "caption"):
+            on_step(step)
+            seen.append(db.jobs.find_one({"_id": job["_id"]})["progress"])
+        return fake_week(plan_input)
+
+    assert process_next_job(db, runner, STALE) == "done"
+    assert seen == [
+        {"step": "trend-scout", "completed": []},
+        {"step": "script-writer", "completed": ["trend-scout"]},
+        {"step": "caption", "completed": ["trend-scout", "script-writer"]},
+    ]
+    stored = db.jobs.find_one({"_id": job["_id"]})
+    assert stored["progress"] == {
+        "step": None,
+        "completed": ["trend-scout", "script-writer", "caption"],
+    }
+
+
+def test_a_progress_write_failure_does_not_fail_the_job(db, make_job, fake_runner, monkeypatch):
+    make_job()
+    original = db.jobs.update_one
+
+    def flaky(filter, update, *args, **kwargs):
+        if "progress" in update.get("$set", {}) and "status" not in update["$set"]:
+            raise ConnectionError("blip")
+        return original(filter, update, *args, **kwargs)
+
+    monkeypatch.setattr(db.jobs, "update_one", flaky)
+    assert process_next_job(db, fake_runner, STALE) == "done"
