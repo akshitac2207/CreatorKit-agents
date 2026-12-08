@@ -8,8 +8,8 @@ without spending quota.
 import re
 import time
 
-from app.crew import PLAN_STEPS, PlanRunner, StepReporter
-from app.schemas import DAYS_PER_PLAN, PlanInput, PostDraft, WeekPlan
+from app.crew import PLAN_STEPS, REPURPOSE_STEPS, PlanRunner, RepurposeRunner, StepReporter
+from app.schemas import DAYS_PER_PLAN, DraftSet, PlanInput, PostDraft, RepurposeInput, WeekPlan
 
 # (idea, hook, script) templates; {niche} and {goal} are filled from the job input.
 _DAYS = [
@@ -105,5 +105,51 @@ def make_fake_plan_runner(delay_seconds: float) -> PlanRunner:
             if delay_seconds > 0:
                 time.sleep(delay_seconds / len(PLAN_STEPS))
         return fake_week(plan_input)
+
+    return run
+
+
+def _shorten(text: str, words: int) -> str:
+    parts = text.split()
+    return " ".join(parts[:words]) + ("..." if len(parts) > words else "")
+
+
+def fake_repurpose(job_input: RepurposeInput, text: str) -> DraftSet:
+    """Cuts the source into `count` chunks of sentences, so drafts visibly come from it."""
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if len(s.split()) >= 3]
+    if not sentences:
+        sentences = [text.strip() or "Untitled source"]
+    count = job_input.count
+    platforms = job_input.platforms or ["tiktok"]
+    tags = _hashtags(job_input.niche or "content")
+    size = max(1, -(-len(sentences) // count))  # ceiling division
+    posts = []
+    for i in range(count):
+        chunk = sentences[(i * size) % len(sentences) :][:size] or sentences[:size]
+        first = chunk[0]
+        posts.append(
+            PostDraft(
+                day=i + 1,
+                platform=platforms[i % len(platforms)],
+                idea=f"Takeaway {i + 1}: {_shorten(first, 8)}",
+                hook=_shorten(first, 12),
+                script=_shorten(" ".join(chunk), 120),
+                call_to_action=_CTAS[i % len(_CTAS)],
+                caption=f"From the full piece: {_shorten(first, 20)}",
+                hashtags=tags,
+            )
+        )
+    return DraftSet(posts=posts)
+
+
+def make_fake_repurpose_runner(delay_seconds: float) -> RepurposeRunner:
+    def run(
+        job_input: RepurposeInput, text: str, on_step: StepReporter = lambda _step: None
+    ) -> DraftSet:
+        for step in REPURPOSE_STEPS:
+            on_step(step)
+            if delay_seconds > 0:
+                time.sleep(delay_seconds / len(REPURPOSE_STEPS))
+        return fake_repurpose(job_input, text)
 
     return run

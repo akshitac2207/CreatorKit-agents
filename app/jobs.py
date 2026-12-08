@@ -1,19 +1,41 @@
 """Claiming queued jobs and writing results back, using the collections api/ defines."""
 
 import logging
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from pymongo import ReturnDocument
 from pymongo.database import Database
 
-from app.crew import PLAN_STEPS, PlanRunner
-from app.schemas import PlanInput, WeekPlan
+from app.crew import PLAN_STEPS, REPURPOSE_STEPS, PlanRunner, RepurposeRunner
+from app.schemas import DraftSet, PlanInput, PostDraft, RepurposeInput, WeekPlan
+from app.sources import MAX_SOURCE_CHARS, normalise, source_text
+from app.storage import SourceError, SourceReader
 
 log = logging.getLogger(__name__)
 
-# Job types this service can run today; repurpose and review jobs stay queued.
-SUPPORTED_TYPES = ["plan"]
+# Job types this service runs; review jobs (Phase 4) stay queued.
+SUPPORTED_TYPES = ["plan", "repurpose"]
+STEPS = {"plan": PLAN_STEPS, "repurpose": REPURPOSE_STEPS}
+
+
+@dataclass(frozen=True)
+class Runners:
+    """What the worker can run. A job type without a runner is left queued."""
+
+    plan: PlanRunner | None = None
+    repurpose: RepurposeRunner | None = None
+    read_source: SourceReader | None = None  # for repurpose jobs with an uploaded file
+
+    @property
+    def types(self) -> list[str]:
+        return [t for t in SUPPORTED_TYPES if getattr(self, t) is not None]
+
+
+class JobFailed(Exception):
+    """Fails the job with this message, shown to the user."""
 
 
 def now() -> datetime:
@@ -25,12 +47,13 @@ def _progress(step: str | None, completed: list[str]) -> dict:
     return {"step": step, "completed": completed}
 
 
-def _step_reporter(db: Database, job: dict):
+def _step_reporter(db: Database, job: dict) -> Callable[[str], None]:
     """Writes jobs.progress as the crew moves between steps; also refreshes updatedAt,
     so a long-running job is not mistaken for a stale one."""
+    steps = STEPS[job["type"]]
 
     def report(step: str) -> None:
-        completed = list(PLAN_STEPS[: PLAN_STEPS.index(step)]) if step in PLAN_STEPS else []
+        completed = list(steps[: steps.index(step)]) if step in steps else []
         try:
             db.jobs.update_one(
                 {"_id": job["_id"], "status": "running"},
@@ -42,7 +65,9 @@ def _step_reporter(db: Database, job: dict):
     return report
 
 
-def claim_next_job(db: Database, stale_after: timedelta) -> dict | None:
+def claim_next_job(
+    db: Database, stale_after: timedelta, types: list[str] | None = None
+) -> dict | None:
     """Atomically move the oldest runnable job to "running" and return it.
 
     A job stuck in "running" longer than stale_after (its worker died) is claimed again.
@@ -50,7 +75,7 @@ def claim_next_job(db: Database, stale_after: timedelta) -> dict | None:
     current = now()
     return db.jobs.find_one_and_update(
         {
-            "type": {"$in": SUPPORTED_TYPES},
+            "type": {"$in": types if types is not None else SUPPORTED_TYPES},
             "$or": [
                 {"status": "queued"},
                 {"status": "running", "updatedAt": {"$lt": current - stale_after}},
@@ -62,7 +87,7 @@ def claim_next_job(db: Database, stale_after: timedelta) -> dict | None:
     )
 
 
-def _post_document(job: dict, draft, timestamp: datetime) -> dict:
+def _post_document(job: dict, draft: PostDraft, timestamp: datetime) -> dict:
     # posts has no call-to-action field, so it ends the script text.
     script = f"{draft.script.rstrip()}\n\nCTA: {draft.call_to_action}"
     return {
@@ -82,46 +107,89 @@ def _post_document(job: dict, draft, timestamp: datetime) -> dict:
 def _finish(db: Database, job: dict, status: str, result: dict) -> None:
     update = {"status": status, "result": result, "updatedAt": now()}
     if status == "done":
-        update["progress"] = _progress(None, list(PLAN_STEPS))
+        update["progress"] = _progress(None, list(STEPS[job["type"]]))
     # On failure progress is kept, so it shows which step the crew stopped at.
     db.jobs.update_one({"_id": job["_id"], "status": "running"}, {"$set": update})
 
 
-def process_plan_job(db: Database, job: dict, run_plan: PlanRunner) -> str:
-    """Run the plan crew for one claimed job. Returns the final status."""
-    try:
-        plan_input = PlanInput.model_validate(job.get("input") or {})
-    except ValidationError as err:
-        _finish(db, job, "failed", {"error": f"Invalid job input: {err.errors()[0]['msg']}"})
-        return "failed"
-
-    try:
-        plan: WeekPlan = run_plan(plan_input, _step_reporter(db, job))
-    except Exception as err:  # noqa: BLE001 - any crew/LLM failure fails the job, not the worker
-        log.exception("Plan job %s failed", job["_id"])
-        _finish(db, job, "failed", {"error": f"{type(err).__name__}: {err}"})
-        return "failed"
-
+def _save_posts(db: Database, job: dict, drafts: list[PostDraft]) -> list[dict]:
     timestamp = now()
     # A reclaimed job may have written posts before its worker died; replace them.
     db.posts.delete_many({"jobId": job["_id"]})
-    drafts = sorted(plan.posts, key=lambda p: p.day)
+    drafts = sorted(drafts, key=lambda p: p.day)
     inserted = db.posts.insert_many([_post_document(job, d, timestamp) for d in drafts])
+    return [
+        {**draft.model_dump(), "postId": str(post_id)}
+        for draft, post_id in zip(drafts, inserted.inserted_ids, strict=True)
+    ]
 
-    result = {
-        "posts": [
-            {**draft.model_dump(), "postId": str(post_id)}
-            for draft, post_id in zip(drafts, inserted.inserted_ids, strict=True)
-        ]
-    }
+
+def _read_input[T: BaseModel](model: type[T], job: dict) -> T:
+    try:
+        return model.model_validate(job.get("input") or {})
+    except ValidationError as err:
+        raise JobFailed(f"Invalid job input: {err.errors()[0]['msg']}") from err
+
+
+def _resolve_source(job_input: RepurposeInput, read_source: SourceReader | None) -> str:
+    if job_input.text is not None:
+        text = normalise(job_input.text)
+    else:
+        if read_source is None:
+            raise JobFailed("This agents service can't read uploaded files.")
+        try:
+            raw = read_source(job_input.source.key)
+        except SourceError as err:
+            raise JobFailed(str(err)) from err
+        text = source_text(raw, job_input.source.fileName or job_input.source.key)
+    if not text:
+        raise JobFailed("The source has no text to repurpose.")
+    if len(text) > MAX_SOURCE_CHARS:
+        raise JobFailed(
+            f"The source is {len(text):,} characters after cleanup; "
+            f"the limit is {MAX_SOURCE_CHARS:,}. Split it into parts."
+        )
+    return text
+
+
+def _run_plan(db: Database, job: dict, runners: Runners) -> dict:
+    plan_input = _read_input(PlanInput, job)
+    plan: WeekPlan = runners.plan(plan_input, _step_reporter(db, job))
+    return {"posts": _save_posts(db, job, plan.posts)}
+
+
+def _run_repurpose(db: Database, job: dict, runners: Runners) -> dict:
+    job_input = _read_input(RepurposeInput, job)
+    text = _resolve_source(job_input, runners.read_source)
+    drafts: DraftSet = runners.repurpose(job_input, text, _step_reporter(db, job))
+    result = {"posts": _save_posts(db, job, drafts.posts), "sourceCharacters": len(text)}
+    if job_input.source:
+        result["fileName"] = job_input.source.fileName
+    return result
+
+
+RUN = {"plan": _run_plan, "repurpose": _run_repurpose}
+
+
+def process_job(db: Database, job: dict, runners: Runners) -> str:
+    """Run the crew for one claimed job and record the outcome. Returns the final status."""
+    try:
+        result = RUN[job["type"]](db, job, runners)
+    except JobFailed as err:
+        _finish(db, job, "failed", {"error": str(err)})
+        return "failed"
+    except Exception as err:  # noqa: BLE001 - any crew/LLM failure fails the job, not the worker
+        log.exception("%s job %s failed", job["type"].capitalize(), job["_id"])
+        _finish(db, job, "failed", {"error": f"{type(err).__name__}: {err}"})
+        return "failed"
     _finish(db, job, "done", result)
     return "done"
 
 
-def process_next_job(db: Database, run_plan: PlanRunner, stale_after: timedelta) -> str | None:
+def process_next_job(db: Database, runners: Runners, stale_after: timedelta) -> str | None:
     """Claim and run one job. Returns its final status, or None if nothing was queued."""
-    job = claim_next_job(db, stale_after)
+    job = claim_next_job(db, stale_after, runners.types)
     if job is None:
         return None
     log.info("Processing %s job %s", job["type"], job["_id"])
-    return process_plan_job(db, job, run_plan)
+    return process_job(db, job, runners)

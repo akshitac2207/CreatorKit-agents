@@ -3,7 +3,7 @@ from datetime import timedelta
 from bson import ObjectId
 
 from app.fake_crew import fake_week
-from app.jobs import claim_next_job, process_next_job
+from app.jobs import Runners, claim_next_job, process_next_job
 
 STALE = timedelta(minutes=15)
 
@@ -20,8 +20,10 @@ def test_claims_the_oldest_queued_plan_job(db, make_job):
 
 
 def test_skips_job_types_it_cannot_run(db, make_job):
-    make_job(type_="repurpose")
+    make_job(type_="review")
     assert claim_next_job(db, STALE) is None
+    make_job(type_="repurpose")
+    assert claim_next_job(db, STALE, ["plan"]) is None
 
 
 def test_does_not_take_a_fresh_running_job(db, make_job):
@@ -41,13 +43,13 @@ def test_ignores_finished_jobs(db, make_job):
 
 
 def test_returns_none_when_queue_is_empty(db, fake_runner):
-    assert process_next_job(db, fake_runner, STALE) is None
+    assert process_next_job(db, Runners(plan=fake_runner), STALE) is None
 
 
 def test_successful_job_writes_result_and_posts(db, make_job, fake_runner):
     job = make_job()
 
-    assert process_next_job(db, fake_runner, STALE) == "done"
+    assert process_next_job(db, Runners(plan=fake_runner), STALE) == "done"
 
     stored = db.jobs.find_one({"_id": job["_id"]})
     assert stored["status"] == "done"
@@ -72,7 +74,7 @@ def test_reprocessing_replaces_earlier_posts(db, make_job, fake_runner):
     job = make_job(status="running", age=timedelta(hours=1), updated_age=timedelta(minutes=30))
     db.posts.insert_one({"jobId": job["_id"], "idea": "left over from a crashed run"})
 
-    process_next_job(db, fake_runner, STALE)
+    process_next_job(db, Runners(plan=fake_runner), STALE)
 
     assert db.posts.count_documents({"jobId": job["_id"]}) == 7
     assert db.posts.count_documents({"idea": "left over from a crashed run"}) == 0
@@ -86,7 +88,7 @@ def test_crew_failure_marks_job_failed(db, make_job):
         on_step("script-writer")
         raise RuntimeError("model overloaded")
 
-    assert process_next_job(db, broken, STALE) == "failed"
+    assert process_next_job(db, Runners(plan=broken), STALE) == "failed"
 
     stored = db.jobs.find_one({"_id": job["_id"]})
     assert stored["status"] == "failed"
@@ -99,7 +101,7 @@ def test_crew_failure_marks_job_failed(db, make_job):
 def test_invalid_input_fails_without_running_the_crew(db, make_job, fake_runner):
     job = make_job(input_={"niche": "", "goal": "x"})
 
-    assert process_next_job(db, fake_runner, STALE) == "failed"
+    assert process_next_job(db, Runners(plan=fake_runner), STALE) == "failed"
 
     stored = db.jobs.find_one({"_id": job["_id"]})
     assert stored["result"]["error"].startswith("Invalid job input")
@@ -123,7 +125,7 @@ def test_progress_is_recorded_as_each_step_starts(db, make_job):
             seen.append(db.jobs.find_one({"_id": job["_id"]})["progress"])
         return fake_week(plan_input)
 
-    assert process_next_job(db, runner, STALE) == "done"
+    assert process_next_job(db, Runners(plan=runner), STALE) == "done"
     assert seen == [
         {"step": "trend-scout", "completed": []},
         {"step": "script-writer", "completed": ["trend-scout"]},
@@ -146,4 +148,4 @@ def test_a_progress_write_failure_does_not_fail_the_job(db, make_job, fake_runne
         return original(filter, update, *args, **kwargs)
 
     monkeypatch.setattr(db.jobs, "update_one", flaky)
-    assert process_next_job(db, fake_runner, STALE) == "done"
+    assert process_next_job(db, Runners(plan=fake_runner), STALE) == "done"

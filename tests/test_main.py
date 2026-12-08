@@ -17,6 +17,7 @@ def test_health_reports_db_and_worker(monkeypatch):
 
     assert body == {
         "status": "ok",
+        "storage": "local",
         "db": "up",
         "worker": "stopped",
         "model": "gemini/gemini-3.8-flash",

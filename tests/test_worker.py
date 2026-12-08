@@ -1,6 +1,7 @@
 import time
 from datetime import timedelta
 
+from app.jobs import Runners
 from app.worker import Worker
 
 
@@ -15,7 +16,9 @@ def wait_for(predicate, timeout=5.0):
 
 def test_worker_processes_queued_jobs_until_stopped(db, make_job, fake_runner):
     jobs = [make_job(age=timedelta(minutes=i)) for i in range(2)]
-    worker = Worker(db, fake_runner, poll_interval=0.05, stale_after=timedelta(minutes=15))
+    worker = Worker(
+        db, Runners(plan=fake_runner), poll_interval=0.05, stale_after=timedelta(minutes=15)
+    )
 
     worker.start()
     try:
@@ -43,7 +46,9 @@ def test_worker_survives_a_failing_iteration(db, make_job, fake_runner, monkeypa
 
     monkeypatch.setattr(worker_module, "process_next_job", flaky)
     make_job()
-    worker = Worker(db, fake_runner, poll_interval=0.05, stale_after=timedelta(minutes=15))
+    worker = Worker(
+        db, Runners(plan=fake_runner), poll_interval=0.05, stale_after=timedelta(minutes=15)
+    )
 
     worker.start()
     try:

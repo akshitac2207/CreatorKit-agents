@@ -4,8 +4,7 @@ from datetime import timedelta
 
 from pymongo.database import Database
 
-from app.crew import PlanRunner
-from app.jobs import process_next_job
+from app.jobs import Runners, process_next_job
 
 log = logging.getLogger(__name__)
 
@@ -14,10 +13,10 @@ class Worker:
     """Background thread that keeps processing jobs; crews are blocking calls."""
 
     def __init__(
-        self, db: Database, run_plan: PlanRunner, poll_interval: float, stale_after: timedelta
+        self, db: Database, runners: Runners, poll_interval: float, stale_after: timedelta
     ):
         self.db = db
-        self.run_plan = run_plan
+        self.runners = runners
         self.poll_interval = poll_interval
         self.stale_after = stale_after
         self._stop = threading.Event()
@@ -40,7 +39,7 @@ class Worker:
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
-                status = process_next_job(self.db, self.run_plan, self.stale_after)
+                status = process_next_job(self.db, self.runners, self.stale_after)
             except Exception:  # noqa: BLE001 - e.g. a dropped DB connection; retry later
                 log.exception("Worker iteration failed")
                 status = None

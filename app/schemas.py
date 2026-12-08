@@ -1,8 +1,10 @@
 """Shapes passed between the jobs collection and the crew."""
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 DAYS_PER_PLAN = 7
+MIN_REPURPOSE_POSTS = 3
+MAX_REPURPOSE_POSTS = 10
 
 
 class PlanInput(BaseModel):
@@ -58,3 +60,46 @@ class PostDraft(BaseModel):
 
 class WeekPlan(BaseModel):
     posts: list[PostDraft]
+
+
+class DraftSet(BaseModel):
+    """Posts cut from one source by the repurpose crew; day is the posting order."""
+
+    posts: list[PostDraft]
+
+
+class SourceRef(BaseModel):
+    key: str = Field(min_length=1)
+    fileName: str = ""  # noqa: N815 - field name as api/ writes it
+    size: int = 0
+
+
+class RepurposeInput(BaseModel):
+    """jobs.input for a repurpose job: pasted text or an uploaded file, plus the profile."""
+
+    count: int = Field(default=5, ge=MIN_REPURPOSE_POSTS, le=MAX_REPURPOSE_POSTS)
+    niche: str = ""
+    goal: str = ""
+    platforms: list[str] = Field(default_factory=list)
+    text: str | None = None
+    source: SourceRef | None = None
+
+    @model_validator(mode="after")
+    def one_source(self) -> "RepurposeInput":
+        if (self.text is None) == (self.source is None):
+            raise ValueError("needs either text or source")
+        return self
+
+
+class Cut(BaseModel):
+    day: int = Field(description="Posting order, 1 to the number of posts")
+    idea: str = Field(description="One-line title for the post")
+    source_quote: str = Field(description="Short excerpt copied from the source, under 30 words")
+    platform: str = Field(description="Best platform for this post, from the creator's list")
+    hook: str = Field(description="Opening line that stops the scroll, under 15 words")
+    script: str = Field(description="Short-form video script, 30-60 seconds when read aloud")
+    call_to_action: str = Field(description="One closing call to action")
+
+
+class CutList(BaseModel):
+    cuts: list[Cut]

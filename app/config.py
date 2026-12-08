@@ -1,7 +1,10 @@
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 DEFAULT_LLM_MODEL = "gemini/gemini-3.8-flash"
+# Repo-root local-storage/ (a stand-in for the S3 bucket), shared with api/.
+DEFAULT_UPLOAD_DIR = str(Path(__file__).resolve().parents[2] / "local-storage")
 
 
 def _bool(value: str | None, default: bool) -> bool:
@@ -21,6 +24,9 @@ class Settings:
     worker_enabled: bool
     use_fake_crew: bool
     fake_crew_delay_seconds: float
+    s3_bucket: str | None
+    aws_region: str
+    upload_dir: str
 
 
 def load_settings() -> Settings:
@@ -34,4 +40,7 @@ def load_settings() -> Settings:
         worker_enabled=_bool(os.getenv("WORKER_ENABLED"), True),
         use_fake_crew=_bool(os.getenv("USE_FAKE_CREW"), False),
         fake_crew_delay_seconds=float(os.getenv("FAKE_CREW_DELAY_SECONDS", "3")),
+        s3_bucket=os.getenv("S3_BUCKET") or None,
+        aws_region=os.getenv("AWS_REGION") or "us-east-1",
+        upload_dir=os.getenv("LOCAL_UPLOAD_DIR") or DEFAULT_UPLOAD_DIR,
     )

@@ -5,9 +5,11 @@ from datetime import timedelta
 from fastapi import FastAPI
 
 from app.config import Settings, load_settings
-from app.crew import PlanRunner, make_plan_runner
+from app.crew import make_plan_runner, make_repurpose_runner
 from app.db import connect
-from app.fake_crew import make_fake_plan_runner
+from app.fake_crew import make_fake_plan_runner, make_fake_repurpose_runner
+from app.jobs import Runners
+from app.storage import make_source_reader
 from app.worker import Worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -16,17 +18,28 @@ log = logging.getLogger(__name__)
 FAKE_MODEL_NAME = "fake-crew"
 
 
-def plan_runner(settings: Settings) -> PlanRunner:
-    """The fake crew when USE_FAKE_CREW is on (no model calls), otherwise Gemini."""
+def build_runners(settings: Settings) -> Runners:
+    """The fake crews when USE_FAKE_CREW is on (no model calls), otherwise Gemini."""
+    read_source = make_source_reader(settings)
     if settings.use_fake_crew:
-        log.warning("USE_FAKE_CREW is on: plan jobs get sample posts and no model is called.")
-        return make_fake_plan_runner(settings.fake_crew_delay_seconds)
+        log.warning("USE_FAKE_CREW is on: jobs get sample posts and no model is called.")
+        delay = settings.fake_crew_delay_seconds
+        return Runners(
+            plan=make_fake_plan_runner(delay),
+            repurpose=make_fake_repurpose_runner(delay),
+            read_source=read_source,
+        )
     if not settings.gemini_api_key:
         raise RuntimeError(
             "GEMINI_API_KEY is not set. Add it to .env, or set USE_FAKE_CREW=true "
             "or WORKER_ENABLED=false."
         )
-    return make_plan_runner(settings.llm_model, settings.gemini_api_key, settings.crew_max_tokens)
+    model = (settings.llm_model, settings.gemini_api_key, settings.crew_max_tokens)
+    return Runners(
+        plan=make_plan_runner(*model),
+        repurpose=make_repurpose_runner(*model),
+        read_source=read_source,
+    )
 
 
 @asynccontextmanager
@@ -42,13 +55,13 @@ async def lifespan(app: FastAPI):
 
     if settings.worker_enabled:
         try:
-            runner = plan_runner(settings)
+            runners = build_runners(settings)
         except RuntimeError:
             client.close()
             raise
         worker = Worker(
             db,
-            runner,
+            runners,
             poll_interval=settings.poll_interval_seconds,
             stale_after=timedelta(minutes=settings.job_stale_minutes),
         )
@@ -76,6 +89,7 @@ def health():
     settings = app.state.settings
     return {
         "status": "ok",
+        "storage": "s3" if settings.s3_bucket else "local",
         "db": db_state,
         "worker": "running" if worker and worker.running else "stopped",
         "model": FAKE_MODEL_NAME if settings.use_fake_crew else settings.llm_model,
