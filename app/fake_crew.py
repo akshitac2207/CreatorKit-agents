@@ -75,6 +75,15 @@ _CTAS = [
 ]
 
 
+# Third thumbnail idea per post, cycled.
+_THUMBNAIL_LINES = ["Save this", "Try it tonight", "Watch to the end", "Nobody tells you this"]
+
+
+def _words(text: str, count: int) -> str:
+    """The first few words, without trailing punctuation, for thumbnail text."""
+    return " ".join(text.split()[:count]).rstrip(".,!?:;")
+
+
 def _hashtags(niche: str) -> list[str]:
     words = [w for w in re.findall(r"[A-Za-z0-9]+", niche.lower()) if len(w) > 3]
     tags = list(words[:3])
@@ -102,6 +111,11 @@ def fake_week(plan_input: PlanInput) -> WeekPlan:
                 call_to_action=_CTAS[(day - 1) % len(_CTAS)],
                 caption=f"{idea}. Part of this week's plan toward: {plan_input.goal}.",
                 hashtags=tags,
+                thumbnail_ideas=[
+                    _words(idea, 4),
+                    _words(hook, 5),
+                    _THUMBNAIL_LINES[(day - 1) % len(_THUMBNAIL_LINES)],
+                ],
             )
         )
     return WeekPlan(posts=_voiced(posts, plan_input.voice))
@@ -119,6 +133,9 @@ def _voiced(posts: list[PostDraft], voice: BrandVoice | None) -> list[PostDraft]
         if voice.samplePhrases:
             hook = f"{voice.samplePhrases[i % len(voice.samplePhrases)]} {hook}"
         caption = f"{post.caption} (Tone: {voice.tone})" if voice.tone else post.caption
+        thumbnails = list(post.thumbnail_ideas)
+        if voice.samplePhrases and thumbnails:
+            thumbnails[0] = f"{voice.samplePhrases[0]} {thumbnails[0]}"
         result.append(
             post.model_copy(
                 update={
@@ -128,6 +145,9 @@ def _voiced(posts: list[PostDraft], voice: BrandVoice | None) -> list[PostDraft]
                     "call_to_action": scrub(post.call_to_action, avoid),
                     "caption": scrub(caption, avoid),
                     "hashtags": [t for t in post.hashtags if scrub(t.lstrip("#"), avoid)],
+                    "thumbnail_ideas": [
+                        cleaned for t in thumbnails if (cleaned := scrub(t, avoid).rstrip(".,!?:;"))
+                    ],
                 }
             )
         )
@@ -173,6 +193,11 @@ def fake_repurpose(job_input: RepurposeInput, text: str) -> DraftSet:
                 call_to_action=_CTAS[i % len(_CTAS)],
                 caption=f"From the full piece: {_shorten(first, 20)}",
                 hashtags=tags,
+                thumbnail_ideas=[
+                    f"Takeaway {i + 1}",
+                    _words(first, 4),
+                    _THUMBNAIL_LINES[i % len(_THUMBNAIL_LINES)],
+                ],
             )
         )
     return DraftSet(posts=_voiced(posts, job_input.voice))

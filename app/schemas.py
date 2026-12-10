@@ -3,6 +3,8 @@
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 DAYS_PER_PLAN = 7
+THUMBNAIL_IDEAS_PER_POST = 3
+MAX_THUMBNAIL_CHARS = 60
 MIN_REPURPOSE_POSTS = 3
 MAX_REPURPOSE_POSTS = 10
 
@@ -55,6 +57,20 @@ class PostDraft(BaseModel):
     call_to_action: str
     caption: str
     hashtags: list[str]
+    thumbnail_ideas: list[str] = Field(
+        default_factory=list,
+        description="3 short thumbnail text ideas, 2-6 words each, in the brand voice",
+    )
+
+    @field_validator("thumbnail_ideas")
+    @classmethod
+    def tidy_thumbnail_ideas(cls, ideas: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for idea in ideas:
+            idea = " ".join(idea.split())[:MAX_THUMBNAIL_CHARS].strip()
+            if idea and idea.lower() not in {c.lower() for c in cleaned}:
+                cleaned.append(idea)
+        return cleaned[:THUMBNAIL_IDEAS_PER_POST]
 
     @field_validator("hashtags")
     @classmethod

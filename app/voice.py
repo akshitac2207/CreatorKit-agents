@@ -39,7 +39,15 @@ def _pattern(word: str) -> re.Pattern:
 
 def _texts(draft: PostDraft) -> list[str]:
     tags = [tag.lstrip("#") for tag in draft.hashtags]
-    return [draft.idea, draft.hook, draft.script, draft.call_to_action, draft.caption, *tags]
+    return [
+        draft.idea,
+        draft.hook,
+        draft.script,
+        draft.call_to_action,
+        draft.caption,
+        *draft.thumbnail_ideas,
+        *tags,
+    ]
 
 
 def avoided_words_in(draft: PostDraft, words: list[str]) -> list[str]:

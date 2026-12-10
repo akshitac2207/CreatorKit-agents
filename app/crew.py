@@ -31,6 +31,13 @@ PlanRunner = Callable[[PlanInput, StepReporter], WeekPlan]
 RepurposeRunner = Callable[[RepurposeInput, str, StepReporter], DraftSet]
 
 
+# The Caption agent writes these with the caption, in both crews.
+THUMBNAIL_PROMPT = (
+    "Also write 3 short thumbnail text ideas per post in thumbnail_ideas: 2-6 words each, "
+    "punchy, readable on a phone screen, in the brand voice. "
+)
+
+
 def _ignore_step(_step: str) -> None:
     pass
 
@@ -119,10 +126,12 @@ def build_plan_crew(llm: LLM, on_step: StepReporter = _ignore_step) -> Crew:
         description=(
             "Combine each day's idea and script into a finished post. For each day write a "
             "caption suited to its platform and 3-8 specific hashtags. Copy the idea title, "
-            "platform, hook, script and call_to_action through unchanged. Write captions in "
-            "the creator's brand voice.\n\nBrand voice:\n{voice}"
+            "platform, hook, script and call_to_action through unchanged. "
+            + THUMBNAIL_PROMPT
+            + "Write captions in the creator's brand voice.\n\nBrand voice:\n{voice}"
         ),
-        expected_output=f"{DAYS_PER_PLAN} complete posts, one per day.",
+        expected_output=f"{DAYS_PER_PLAN} complete posts, one per day, each with caption, "
+        "hashtags and 3 thumbnail_ideas.",
         agent=caption_writer,
         context=[ideas, scripts],
         output_pydantic=WeekPlan,
@@ -195,10 +204,12 @@ def build_repurpose_crew(llm: LLM, on_step: StepReporter = _ignore_step) -> Crew
         description=(
             "Turn each cut from the Repurposer into a finished post. For each, write a caption "
             "suited to its platform and 3-8 specific hashtags. Copy the day, idea, platform, "
-            "hook, script and call_to_action through unchanged. Write captions in the "
-            "creator's brand voice.\n\nBrand voice:\n{voice}"
+            "hook, script and call_to_action through unchanged. "
+            + THUMBNAIL_PROMPT
+            + "Write captions in the creator's brand voice.\n\nBrand voice:\n{voice}"
         ),
-        expected_output="{count} complete posts, in the same order.",
+        expected_output="{count} complete posts, in the same order, each with caption, "
+        "hashtags and 3 thumbnail_ideas.",
         agent=caption_writer,
         context=[cuts],
         output_pydantic=DraftSet,

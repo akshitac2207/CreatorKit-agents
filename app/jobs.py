@@ -99,6 +99,7 @@ def _post_document(job: dict, draft: PostDraft, timestamp: datetime) -> dict:
         "script": script,
         "caption": draft.caption,
         "hashtags": draft.hashtags,
+        "thumbnailIdeas": draft.thumbnail_ideas,
         "status": "draft",
         "createdAt": timestamp,
         "updatedAt": timestamp,

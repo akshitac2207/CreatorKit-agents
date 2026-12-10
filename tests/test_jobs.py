@@ -53,7 +53,9 @@ def test_successful_job_writes_result_and_posts(db, make_job, fake_runner):
 
     stored = db.jobs.find_one({"_id": job["_id"]})
     assert stored["status"] == "done"
-    assert stored["updatedAt"] > job["updatedAt"]
+    # Mongo keeps milliseconds, so compare against the inserted time truncated the same way.
+    inserted = job["updatedAt"].replace(microsecond=job["updatedAt"].microsecond // 1000 * 1000)
+    assert stored["updatedAt"] >= inserted
     result_posts = stored["result"]["posts"]
     assert [p["day"] for p in result_posts] == [1, 2, 3, 4, 5, 6, 7]
     assert result_posts[0]["hashtags"] == ["#fitness", "#HomeWorkout"]
