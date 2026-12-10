@@ -20,8 +20,9 @@ def test_claims_the_oldest_queued_plan_job(db, make_job):
 
 
 def test_skips_job_types_it_cannot_run(db, make_job):
-    make_job(type_="review")
+    make_job(type_="other")
     assert claim_next_job(db, STALE) is None
+    make_job(type_="review")
     make_job(type_="repurpose")
     assert claim_next_job(db, STALE, ["plan"]) is None
 

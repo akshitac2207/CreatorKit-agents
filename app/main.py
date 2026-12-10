@@ -5,9 +5,13 @@ from datetime import timedelta
 from fastapi import FastAPI
 
 from app.config import Settings, load_settings
-from app.crew import make_plan_runner, make_repurpose_runner
+from app.crew import make_plan_runner, make_repurpose_runner, make_review_runner
 from app.db import connect
-from app.fake_crew import make_fake_plan_runner, make_fake_repurpose_runner
+from app.fake_crew import (
+    make_fake_plan_runner,
+    make_fake_repurpose_runner,
+    make_fake_review_runner,
+)
 from app.jobs import Runners
 from app.storage import make_source_reader
 from app.worker import Worker
@@ -27,6 +31,7 @@ def build_runners(settings: Settings) -> Runners:
         return Runners(
             plan=make_fake_plan_runner(delay),
             repurpose=make_fake_repurpose_runner(delay),
+            review=make_fake_review_runner(delay),
             read_source=read_source,
         )
     if not settings.gemini_api_key:
@@ -38,6 +43,7 @@ def build_runners(settings: Settings) -> Runners:
     return Runners(
         plan=make_plan_runner(*model),
         repurpose=make_repurpose_runner(*model),
+        review=make_review_runner(*model),
         read_source=read_source,
     )
 

@@ -1,4 +1,4 @@
-"""A stand-in for the plan crew that makes no model calls (USE_FAKE_CREW=true).
+"""Stand-ins for the crews that make no model calls (USE_FAKE_CREW=true).
 
 It returns a believable week built from the job's own niche, goal and platforms, after a
 short delay split across the three steps, so screens can show queued -> each agent -> done
@@ -8,7 +8,16 @@ without spending quota.
 import re
 import time
 
-from app.crew import PLAN_STEPS, REPURPOSE_STEPS, PlanRunner, RepurposeRunner, StepReporter
+from app.crew import (
+    PLAN_STEPS,
+    REPURPOSE_STEPS,
+    REVIEW_STEPS,
+    PlanRunner,
+    RepurposeRunner,
+    ReviewRunner,
+    StepReporter,
+)
+from app.review import PostStats, post_labels, post_stats
 from app.schemas import (
     DAYS_PER_PLAN,
     BrandVoice,
@@ -16,6 +25,9 @@ from app.schemas import (
     PlanInput,
     PostDraft,
     RepurposeInput,
+    ReviewInput,
+    Suggestion,
+    WeeklyReview,
     WeekPlan,
 )
 from app.voice import has_voice, scrub
@@ -212,5 +224,150 @@ def make_fake_repurpose_runner(delay_seconds: float) -> RepurposeRunner:
             if delay_seconds > 0:
                 time.sleep(delay_seconds / len(REPURPOSE_STEPS))
         return fake_repurpose(job_input, text)
+
+    return run
+
+
+def _count(n: int, word: str) -> str:
+    return f"{n:,} {word}{'' if n == 1 else 's'}"
+
+
+def _figures(stats: PostStats) -> str:
+    return ", ".join(
+        [
+            _count(stats.views, "view"),
+            _count(stats.likes, "like"),
+            _count(stats.comments, "comment"),
+        ]
+    )
+
+
+def fake_review(review_input: ReviewInput) -> WeeklyReview:
+    """A review written from the job's own logged numbers. Needs at least one logged post."""
+    labels = post_labels(review_input)
+    logged = [(label, post, stats) for label, post in labels.items() if (stats := post_stats(post))]
+    if not logged:
+        raise ValueError("fake_review needs at least one logged post")
+    unlogged = [(label, post) for label, post in labels.items() if not post.logs]
+
+    best = max(logged, key=lambda item: (item[2].engagement or -1, item[2].views))
+    weakest = min(logged, key=lambda item: (item[2].views, item[2].engagement or -1))
+    most_comments = max(logged, key=lambda item: item[2].comments)
+    grew = [item for item in logged if item[2].views > item[2].first_views]
+
+    total = {k: sum(getattr(item[2], k) for item in logged) for k in ("views", "likes", "comments")}
+    count = sum(item[2].logs for item in logged)
+    summary = (
+        f"You logged {count} result{'s' if count != 1 else ''} across {len(logged)} "
+        f"post{'s' if len(logged) != 1 else ''} this week: {total['views']:,} views, "
+        f"{total['likes']:,} likes and {total['comments']:,} comments."
+    )
+
+    b_label, b_post, b_stats = best
+    worked = [
+        f'"{b_post.idea}" did best, with {b_stats.engagement_text} engagement '
+        f"({_figures(b_stats)})."
+    ]
+    worked += [
+        f'"{post.idea}" kept growing, from {stats.first_views:,} to {stats.views:,} views.'
+        for _, post, stats in grew[:2]
+    ]
+
+    w_label, w_post, w_stats = weakest
+    change = []
+    if weakest is not best:
+        change.append(f'"{w_post.idea}" reached only {w_stats.views:,} views.')
+    if unlogged:
+        names = ", ".join(f'"{post.idea}"' for _, post in unlogged[:3])
+        change.append(f"{len(unlogged)} post(s) have no results logged yet: {names}.")
+    if not change:
+        change.append("Only one post has results, so there is nothing to compare it with yet.")
+
+    suggestions = [
+        Suggestion(
+            title=f'Reuse the hook from "{b_post.idea}"',
+            detail=f'Open two posts next week the way this one did: "{b_post.hook}"',
+            post_ids=[b_label],
+            evidence=f"{b_stats.engagement_text} engagement on {b_stats.views:,} views",
+        ),
+        Suggestion(
+            title=f'Rework "{w_post.idea}"' if weakest is not best else "Post a part 2",
+            detail=(
+                "Test a sharper first line and a shorter script, then post it again."
+                if weakest is not best
+                else f'Follow up on "{b_post.idea}" while it is still getting views.'
+            ),
+            post_ids=[w_label],
+            evidence=_figures(w_stats),
+        ),
+        Suggestion(
+            title=f'Reply to the comments on "{most_comments[1].idea}"',
+            detail="Answer the best question in a video reply; it is next week's easiest post.",
+            post_ids=[most_comments[0]],
+            evidence=_count(most_comments[2].comments, "comment"),
+        ),
+    ]
+    if len(logged) > 1:
+        suggestions.append(
+            Suggestion(
+                title=f'Make a part 2 of "{b_post.idea}"',
+                detail="Your best post this week has an audience waiting for more.",
+                post_ids=[b_label],
+                evidence=f"{b_stats.likes:,} likes on {b_stats.views:,} views",
+            )
+        )
+    if unlogged:
+        suggestions.append(
+            Suggestion(
+                title="Log results for the rest of the week's posts",
+                detail="The next review can only compare posts that have numbers.",
+                post_ids=[label for label, _ in unlogged],
+                evidence=f"{len(unlogged)} post(s) with 0 results logged",
+            )
+        )
+
+    return _voiced_review(
+        WeeklyReview(
+            summary=summary,
+            what_worked=worked,
+            what_to_change=change,
+            suggestions=suggestions[:5],
+        ),
+        review_input.voice,
+    )
+
+
+def _voiced_review(review: WeeklyReview, voice: BrandVoice | None) -> WeeklyReview:
+    """The first sample phrase opens the summary; avoided words are removed everywhere."""
+    if not has_voice(voice):
+        return review
+    avoid = voice.wordsToAvoid
+    summary = review.summary
+    if voice.samplePhrases:
+        summary = f"{voice.samplePhrases[0]} {summary}"
+    return WeeklyReview(
+        summary=scrub(summary, avoid),
+        what_worked=[scrub(p, avoid) for p in review.what_worked],
+        what_to_change=[scrub(p, avoid) for p in review.what_to_change],
+        suggestions=[
+            s.model_copy(
+                update={
+                    "title": scrub(s.title, avoid),
+                    "detail": scrub(s.detail, avoid),
+                    "evidence": scrub(s.evidence, avoid),
+                }
+            )
+            for s in review.suggestions
+        ],
+    )
+
+
+def make_fake_review_runner(delay_seconds: float) -> ReviewRunner:
+    def run(review_input: ReviewInput, on_step: StepReporter = lambda _step: None) -> WeeklyReview:
+        for step in REVIEW_STEPS:
+            on_step(step)
+            if delay_seconds > 0:
+                time.sleep(delay_seconds / len(REVIEW_STEPS))
+        return fake_review(review_input)
 
     return run

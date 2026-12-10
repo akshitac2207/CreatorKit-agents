@@ -9,17 +9,33 @@ from pydantic import BaseModel, ValidationError
 from pymongo import ReturnDocument
 from pymongo.database import Database
 
-from app.crew import PLAN_STEPS, REPURPOSE_STEPS, PlanRunner, RepurposeRunner
-from app.schemas import BrandVoice, DraftSet, PlanInput, PostDraft, RepurposeInput, WeekPlan
+from app.crew import (
+    PLAN_STEPS,
+    REPURPOSE_STEPS,
+    REVIEW_STEPS,
+    PlanRunner,
+    RepurposeRunner,
+    ReviewRunner,
+)
+from app.review import NEEDS_LOGS_MESSAGE, ReviewCheckFailed, check_review, has_logs, review_result
+from app.schemas import (
+    BrandVoice,
+    DraftSet,
+    PlanInput,
+    PostDraft,
+    RepurposeInput,
+    ReviewInput,
+    WeekPlan,
+)
 from app.sources import MAX_SOURCE_CHARS, normalise, source_text
 from app.storage import SourceError, SourceReader
 from app.voice import voice_warnings
 
 log = logging.getLogger(__name__)
 
-# Job types this service runs; review jobs (Phase 4) stay queued.
-SUPPORTED_TYPES = ["plan", "repurpose"]
-STEPS = {"plan": PLAN_STEPS, "repurpose": REPURPOSE_STEPS}
+# Job types this service runs.
+SUPPORTED_TYPES = ["plan", "repurpose", "review"]
+STEPS = {"plan": PLAN_STEPS, "repurpose": REPURPOSE_STEPS, "review": REVIEW_STEPS}
 
 
 @dataclass(frozen=True)
@@ -28,6 +44,7 @@ class Runners:
 
     plan: PlanRunner | None = None
     repurpose: RepurposeRunner | None = None
+    review: ReviewRunner | None = None
     read_source: SourceReader | None = None  # for repurpose jobs with an uploaded file
 
     @property
@@ -179,7 +196,21 @@ def _run_repurpose(db: Database, job: dict, runners: Runners) -> dict:
     return result
 
 
-RUN = {"plan": _run_plan, "repurpose": _run_repurpose}
+def _run_review(db: Database, job: dict, runners: Runners) -> dict:
+    review_input = _read_input(ReviewInput, job)
+    window = (job.get("input") or {}).get("window")
+    if not has_logs(review_input):
+        # Nothing to go on: say so rather than let the Reviewer invent advice.
+        return {"needsLogs": True, "message": NEEDS_LOGS_MESSAGE, "window": window}
+    review = runners.review(review_input, _step_reporter(db, job))
+    try:
+        review = check_review(review, review_input)
+    except ReviewCheckFailed as err:
+        raise JobFailed(str(err)) from err
+    return review_result(review, review_input, window)
+
+
+RUN = {"plan": _run_plan, "repurpose": _run_repurpose, "review": _run_review}
 
 
 def process_job(db: Database, job: dict, runners: Runners) -> str:

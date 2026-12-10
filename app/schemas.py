@@ -1,12 +1,17 @@
 """Shapes passed between the jobs collection and the crew."""
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 DAYS_PER_PLAN = 7
 THUMBNAIL_IDEAS_PER_POST = 3
 MAX_THUMBNAIL_CHARS = 60
 MIN_REPURPOSE_POSTS = 3
 MAX_REPURPOSE_POSTS = 10
+MIN_SUGGESTIONS = 3
+MAX_SUGGESTIONS = 5
+MAX_REVIEW_POINTS = 4
 
 
 class BrandVoice(BaseModel):
@@ -129,3 +134,78 @@ class Cut(BaseModel):
 
 class CutList(BaseModel):
     cuts: list[Cut]
+
+
+class ReviewLog(BaseModel):
+    views: int = Field(ge=0)
+    likes: int = Field(ge=0)
+    comments: int = Field(ge=0)
+    notes: str | None = None
+    loggedAt: datetime  # noqa: N815 - api/ field name
+
+
+class ReviewPost(BaseModel):
+    postId: str = Field(min_length=1)  # noqa: N815 - api/ field name
+    idea: str = ""
+    hook: str = ""
+    caption: str = ""
+    status: str = ""
+    scheduledAt: datetime | None = None  # noqa: N815 - api/ field name
+    logs: list[ReviewLog] = Field(default_factory=list)  # oldest first
+
+
+class ReviewWindow(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    start: datetime = Field(alias="from")
+    end: datetime = Field(alias="to")
+
+
+class ReviewInput(BaseModel):
+    """jobs.input for a review job: the last 7 days of posts and analytics logs."""
+
+    window: ReviewWindow
+    niche: str = ""
+    goal: str = ""
+    platforms: list[str] = Field(default_factory=list)
+    posts: list[ReviewPost] = Field(default_factory=list)
+    voice: BrandVoice | None = None
+
+
+def _points(items: list[str], most: int) -> list[str]:
+    points = [" ".join(i.split()) for i in items if i and i.strip()]
+    if not points:
+        raise ValueError("needs at least one point")
+    return points[:most]
+
+
+class Suggestion(BaseModel):
+    title: str = Field(description="Short, concrete action for next week, under 12 words")
+    detail: str = Field(description="One or two sentences on what to do and why")
+    post_ids: list[str] = Field(
+        description='Labels of the posts this is based on, e.g. ["P2"]; at least one'
+    )
+    evidence: str = Field(
+        description='The exact numbers from the logs behind it, e.g. "1,200 views, 85 likes"'
+    )
+
+
+class WeeklyReview(BaseModel):
+    summary: str = Field(description="1-3 sentences on how the week went, with numbers")
+    what_worked: list[str] = Field(description="1-4 points, each naming a post and its numbers")
+    what_to_change: list[str] = Field(description="1-4 points, each naming a post and its numbers")
+    suggestions: list[Suggestion] = Field(
+        description=f"{MIN_SUGGESTIONS}-{MAX_SUGGESTIONS} concrete suggestions for next week"
+    )
+
+    @field_validator("what_worked", "what_to_change")
+    @classmethod
+    def tidy_points(cls, items: list[str]) -> list[str]:
+        return _points(items, MAX_REVIEW_POINTS)
+
+    @field_validator("suggestions")
+    @classmethod
+    def three_to_five(cls, items: list[Suggestion]) -> list[Suggestion]:
+        if len(items) < MIN_SUGGESTIONS:
+            raise ValueError(f"needs at least {MIN_SUGGESTIONS} suggestions")
+        return items[:MAX_SUGGESTIONS]
