@@ -10,9 +10,10 @@ from pymongo import ReturnDocument
 from pymongo.database import Database
 
 from app.crew import PLAN_STEPS, REPURPOSE_STEPS, PlanRunner, RepurposeRunner
-from app.schemas import DraftSet, PlanInput, PostDraft, RepurposeInput, WeekPlan
+from app.schemas import BrandVoice, DraftSet, PlanInput, PostDraft, RepurposeInput, WeekPlan
 from app.sources import MAX_SOURCE_CHARS, normalise, source_text
 from app.storage import SourceError, SourceReader
+from app.voice import voice_warnings
 
 log = logging.getLogger(__name__)
 
@@ -112,14 +113,22 @@ def _finish(db: Database, job: dict, status: str, result: dict) -> None:
     db.jobs.update_one({"_id": job["_id"], "status": "running"}, {"$set": update})
 
 
-def _save_posts(db: Database, job: dict, drafts: list[PostDraft]) -> list[dict]:
+def _save_posts(
+    db: Database, job: dict, drafts: list[PostDraft], voice: BrandVoice | None
+) -> list[dict]:
+    """Writes draft posts and returns them for result.posts, each with voice_warnings:
+    avoided words the crew used anyway, so the creator can edit before posting."""
     timestamp = now()
     # A reclaimed job may have written posts before its worker died; replace them.
     db.posts.delete_many({"jobId": job["_id"]})
     drafts = sorted(drafts, key=lambda p: p.day)
     inserted = db.posts.insert_many([_post_document(job, d, timestamp) for d in drafts])
     return [
-        {**draft.model_dump(), "postId": str(post_id)}
+        {
+            **draft.model_dump(),
+            "postId": str(post_id),
+            "voice_warnings": voice_warnings(draft, voice),
+        }
         for draft, post_id in zip(drafts, inserted.inserted_ids, strict=True)
     ]
 
@@ -155,14 +164,15 @@ def _resolve_source(job_input: RepurposeInput, read_source: SourceReader | None)
 def _run_plan(db: Database, job: dict, runners: Runners) -> dict:
     plan_input = _read_input(PlanInput, job)
     plan: WeekPlan = runners.plan(plan_input, _step_reporter(db, job))
-    return {"posts": _save_posts(db, job, plan.posts)}
+    return {"posts": _save_posts(db, job, plan.posts, plan_input.voice)}
 
 
 def _run_repurpose(db: Database, job: dict, runners: Runners) -> dict:
     job_input = _read_input(RepurposeInput, job)
     text = _resolve_source(job_input, runners.read_source)
     drafts: DraftSet = runners.repurpose(job_input, text, _step_reporter(db, job))
-    result = {"posts": _save_posts(db, job, drafts.posts), "sourceCharacters": len(text)}
+    posts = _save_posts(db, job, drafts.posts, job_input.voice)
+    result = {"posts": posts, "sourceCharacters": len(text)}
     if job_input.source:
         result["fileName"] = job_input.source.fileName
     return result

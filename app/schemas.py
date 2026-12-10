@@ -7,12 +7,21 @@ MIN_REPURPOSE_POSTS = 3
 MAX_REPURPOSE_POSTS = 10
 
 
+class BrandVoice(BaseModel):
+    """jobs.input.voice, snapshotted by api/ from the user's brandVoices document."""
+
+    tone: str = ""
+    samplePhrases: list[str] = Field(default_factory=list)  # noqa: N815 - api/ field name
+    wordsToAvoid: list[str] = Field(default_factory=list)  # noqa: N815 - api/ field name
+
+
 class PlanInput(BaseModel):
     """jobs.input for a plan job, as written by POST /jobs in api/."""
 
     niche: str = Field(min_length=1)
     goal: str = Field(min_length=1)
     platforms: list[str] = Field(default_factory=list)
+    voice: BrandVoice | None = None
 
 
 class Idea(BaseModel):
@@ -83,6 +92,7 @@ class RepurposeInput(BaseModel):
     platforms: list[str] = Field(default_factory=list)
     text: str | None = None
     source: SourceRef | None = None
+    voice: BrandVoice | None = None
 
     @model_validator(mode="after")
     def one_source(self) -> "RepurposeInput":

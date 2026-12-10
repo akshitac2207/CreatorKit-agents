@@ -9,7 +9,16 @@ import re
 import time
 
 from app.crew import PLAN_STEPS, REPURPOSE_STEPS, PlanRunner, RepurposeRunner, StepReporter
-from app.schemas import DAYS_PER_PLAN, DraftSet, PlanInput, PostDraft, RepurposeInput, WeekPlan
+from app.schemas import (
+    DAYS_PER_PLAN,
+    BrandVoice,
+    DraftSet,
+    PlanInput,
+    PostDraft,
+    RepurposeInput,
+    WeekPlan,
+)
+from app.voice import has_voice, scrub
 
 # (idea, hook, script) templates; {niche} and {goal} are filled from the job input.
 _DAYS = [
@@ -95,7 +104,34 @@ def fake_week(plan_input: PlanInput) -> WeekPlan:
                 hashtags=tags,
             )
         )
-    return WeekPlan(posts=posts)
+    return WeekPlan(posts=_voiced(posts, plan_input.voice))
+
+
+def _voiced(posts: list[PostDraft], voice: BrandVoice | None) -> list[PostDraft]:
+    """Makes the voice visible in fake posts: sample phrases open the hooks, the tone is
+    noted in captions, and avoided words are removed everywhere."""
+    if not has_voice(voice):
+        return posts
+    avoid = voice.wordsToAvoid
+    result = []
+    for i, post in enumerate(posts):
+        hook = post.hook
+        if voice.samplePhrases:
+            hook = f"{voice.samplePhrases[i % len(voice.samplePhrases)]} {hook}"
+        caption = f"{post.caption} (Tone: {voice.tone})" if voice.tone else post.caption
+        result.append(
+            post.model_copy(
+                update={
+                    "idea": scrub(post.idea, avoid),
+                    "hook": scrub(hook, avoid),
+                    "script": scrub(post.script, avoid),
+                    "call_to_action": scrub(post.call_to_action, avoid),
+                    "caption": scrub(caption, avoid),
+                    "hashtags": [t for t in post.hashtags if scrub(t.lstrip("#"), avoid)],
+                }
+            )
+        )
+    return result
 
 
 def make_fake_plan_runner(delay_seconds: float) -> PlanRunner:
@@ -139,7 +175,7 @@ def fake_repurpose(job_input: RepurposeInput, text: str) -> DraftSet:
                 hashtags=tags,
             )
         )
-    return DraftSet(posts=posts)
+    return DraftSet(posts=_voiced(posts, job_input.voice))
 
 
 def make_fake_repurpose_runner(delay_seconds: float) -> RepurposeRunner:

@@ -9,6 +9,7 @@ def test_health_reports_db_and_worker(monkeypatch):
     monkeypatch.setenv("WORKER_ENABLED", "false")
     monkeypatch.setenv("USE_FAKE_CREW", "false")
     monkeypatch.setenv("LLM_MODEL", "gemini/gemini-3.8-flash")
+    monkeypatch.delenv("S3_BUCKET", raising=False)  # ignore the developer's .env
     client = mongomock.MongoClient()
     monkeypatch.setattr(main, "connect", lambda uri: (client, client.creatorkit))
 
