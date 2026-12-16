@@ -1,0 +1,29 @@
+# Env files (keep the example)
+.env
+.env.*
+!.env.example
+
+# Dependencies and virtualenvs
+node_modules/
+.venv/
+venv/
+
+# Local stand-in for the S3 bucket
+local-storage/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# CrewAI local storage
+.crewai/
+.piptmp/
+*.log
