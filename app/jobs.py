@@ -35,6 +35,9 @@ log = logging.getLogger(__name__)
 
 # Job types this service runs.
 SUPPORTED_TYPES = ["plan", "repurpose", "review"]
+# Plan jobs tell the Trend-scout which ideas the user posted recently, so it won't repeat them.
+IDEAS_LOOKBACK_DAYS = 14
+MAX_PREVIOUS_IDEAS = 60
 STEPS = {"plan": PLAN_STEPS, "repurpose": REPURPOSE_STEPS, "review": REVIEW_STEPS}
 
 
@@ -179,8 +182,25 @@ def _resolve_source(job_input: RepurposeInput, read_source: SourceReader | None)
     return text
 
 
+def recent_ideas(db: Database, job: dict) -> list[str]:
+    """The user's post ideas from the last 14 days, newest first, without repeats.
+
+    Posts this job wrote earlier (before a reclaim) are skipped; they get replaced anyway."""
+    cutoff = now() - timedelta(days=IDEAS_LOOKBACK_DAYS)
+    posts = db.posts.find(
+        {"userId": job["userId"], "createdAt": {"$gte": cutoff}, "jobId": {"$ne": job["_id"]}},
+        {"idea": 1},
+        sort=[("createdAt", -1)],
+        limit=MAX_PREVIOUS_IDEAS,
+    )
+    ideas = (" ".join(str(p.get("idea") or "").split()) for p in posts)
+    return list(dict.fromkeys(idea for idea in ideas if idea))
+
+
 def _run_plan(db: Database, job: dict, runners: Runners) -> dict:
-    plan_input = _read_input(PlanInput, job)
+    plan_input = _read_input(PlanInput, job).model_copy(
+        update={"previous_ideas": recent_ideas(db, job)}
+    )
     plan: WeekPlan = runners.plan(plan_input, _step_reporter(db, job))
     return {"posts": _save_posts(db, job, plan.posts, plan_input.voice)}
 

@@ -1,4 +1,4 @@
-from app.crew import PLAN_STEPS, build_llm, build_plan_crew
+from app.crew import PLAN_STEPS, build_llm, build_plan_crew, previous_ideas_brief
 from app.schemas import IdeaList, PostDraft, ScriptList, WeekPlan
 
 
@@ -50,3 +50,25 @@ def test_crew_reports_the_next_step_as_each_task_finishes():
         crew.task_callback(object())
 
     assert steps == list(PLAN_STEPS[1:])
+
+
+def test_trend_scout_prompt_lists_the_previous_ideas():
+    crew = build_plan_crew(build_llm("gemini/gemini-3.8-flash", "test-key", 16000))
+    ideas_task = crew.tasks[0]
+    inputs = {
+        "niche": "Home fitness",
+        "goal": "Grow",
+        "platforms": "tiktok",
+        "voice": "",
+        "previous_ideas": previous_ideas_brief(["5-minute starter routine", "3 squat myths"]),
+    }
+
+    prompt = ideas_task.description.format_map(inputs)
+
+    assert "Do not repeat or closely paraphrase" in prompt
+    assert "- 5-minute starter routine" in prompt
+    assert "- 3 squat myths" in prompt
+
+
+def test_trend_scout_prompt_has_no_avoid_section_without_previous_ideas():
+    assert previous_ideas_brief([]) == ""

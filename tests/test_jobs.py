@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from bson import ObjectId
 
@@ -152,3 +152,22 @@ def test_a_progress_write_failure_does_not_fail_the_job(db, make_job, fake_runne
 
     monkeypatch.setattr(db.jobs, "update_one", flaky)
     assert process_next_job(db, Runners(plan=fake_runner), STALE) == "done"
+
+
+def test_plan_job_passes_the_last_14_days_of_the_users_ideas_to_the_crew(db, make_job, fake_runner):
+    job = make_job()
+    now = datetime.now(UTC)
+
+    def post(idea, days_ago, user=job["userId"]):
+        db.posts.insert_one(
+            {"userId": user, "idea": idea, "createdAt": now - timedelta(days=days_ago)}
+        )
+
+    post("Recent idea", 2)
+    post("Older recent idea", 13)
+    post("Too old idea", 20)
+    post("Someone else's idea", 1, user=ObjectId())
+
+    process_next_job(db, Runners(plan=fake_runner), STALE)
+
+    assert fake_runner.calls[0].previous_ideas == ["Recent idea", "Older recent idea"]

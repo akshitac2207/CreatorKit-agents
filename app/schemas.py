@@ -29,6 +29,8 @@ class PlanInput(BaseModel):
     goal: str = Field(min_length=1)
     platforms: list[str] = Field(default_factory=list)
     voice: BrandVoice | None = None
+    # Not sent by api/: the worker fills this with the user's recent post ideas.
+    previous_ideas: list[str] = Field(default_factory=list)
 
 
 class Idea(BaseModel):

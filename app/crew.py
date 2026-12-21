@@ -44,6 +44,17 @@ THUMBNAIL_PROMPT = (
 )
 
 
+def previous_ideas_brief(ideas: list[str]) -> str:
+    """The Trend-scout prompt section listing recent ideas to avoid; empty when there are none."""
+    if not ideas:
+        return ""
+    listed = "\n".join(f"- {idea}" for idea in ideas)
+    return (
+        "\n\nThe creator already posted these ideas in the last 14 days. Do not repeat or "
+        "closely paraphrase any of them; pick clearly different topics and angles:\n" + listed
+    )
+
+
 def _ignore_step(_step: str) -> None:
     pass
 
@@ -111,7 +122,7 @@ def build_plan_crew(llm: LLM, on_step: StepReporter = _ignore_step) -> Crew:
             f"Propose exactly {DAYS_PER_PLAN} post ideas, one per day (day 1 to "
             f"{DAYS_PER_PLAN}). Vary the formats across the week. Pick each idea's platform "
             "from the creator's platforms, and choose ideas this creator's voice suits."
-            "\n\nBrand voice:\n{voice}"
+            "{previous_ideas}\n\nBrand voice:\n{voice}"
         ),
         expected_output=f"{DAYS_PER_PLAN} ideas with day, title, angle and platform.",
         agent=trend_scout,
@@ -164,6 +175,7 @@ def make_plan_runner(model: str, api_key: str, max_tokens: int) -> PlanRunner:
                 "goal": plan_input.goal,
                 "platforms": ", ".join(plan_input.platforms) or "any short-form platform",
                 "voice": voice_brief(plan_input.voice),
+                "previous_ideas": previous_ideas_brief(plan_input.previous_ideas),
             }
         )
         plan = output.pydantic
