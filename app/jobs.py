@@ -5,6 +5,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from bson import ObjectId
+from bson.errors import InvalidId
 from pydantic import BaseModel, ValidationError
 from pymongo import ReturnDocument
 from pymongo.database import Database
@@ -102,8 +104,29 @@ def claim_next_job(
                 {"status": "running", "updatedAt": {"$lt": current - stale_after}},
             ],
         },
-        {"$set": {"status": "running", "progress": _progress(None, []), "updatedAt": current}},
+        _start_update(current),
         sort=[("createdAt", 1)],
+        return_document=ReturnDocument.AFTER,
+    )
+
+
+def _start_update(current: datetime) -> dict:
+    return {"$set": {"status": "running", "progress": _progress(None, []), "updatedAt": current}}
+
+
+def claim_job(db: Database, job_id: ObjectId, types: list[str] | None = None) -> dict | None:
+    """Move one named job from "queued" to "running" in a single update.
+
+    Returns None if the job doesn't exist, isn't queued (finished, failed or already taken by
+    another worker) or is a type this service can't run, so a job never runs twice.
+    """
+    return db.jobs.find_one_and_update(
+        {
+            "_id": job_id,
+            "status": "queued",
+            "type": {"$in": types if types is not None else SUPPORTED_TYPES},
+        },
+        _start_update(now()),
         return_document=ReturnDocument.AFTER,
     )
 
@@ -246,6 +269,25 @@ def process_job(db: Database, job: dict, runners: Runners) -> str:
         return "failed"
     _finish(db, job, "done", result)
     return "done"
+
+
+def process_job_by_id(db: Database, raw_id: str, runners: Runners) -> str | None:
+    """Claim the job with this id (from a queue message) and run it.
+
+    Returns its final status, or None when it was skipped: a bad id, or a job that is
+    missing, not queued any more, or claimed by another worker.
+    """
+    try:
+        job_id = ObjectId(raw_id)
+    except (InvalidId, TypeError):
+        log.warning("Skipping queue message with an invalid job id: %r", raw_id)
+        return None
+    job = claim_job(db, job_id, runners.types)
+    if job is None:
+        log.info("Skipping job %s: not queued (done, taken or unknown)", job_id)
+        return None
+    log.info("Processing %s job %s", job["type"], job_id)
+    return process_job(db, job, runners)
 
 
 def process_next_job(db: Database, runners: Runners, stale_after: timedelta) -> str | None:

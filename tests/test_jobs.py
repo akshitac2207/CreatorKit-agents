@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from bson import ObjectId
 
 from app.fake_crew import fake_week
-from app.jobs import Runners, claim_next_job, process_next_job
+from app.jobs import Runners, claim_job, claim_next_job, process_job_by_id, process_next_job
 
 STALE = timedelta(minutes=15)
 
@@ -171,3 +171,46 @@ def test_plan_job_passes_the_last_14_days_of_the_users_ideas_to_the_crew(db, mak
     process_next_job(db, Runners(plan=fake_runner), STALE)
 
     assert fake_runner.calls[0].previous_ideas == ["Recent idea", "Older recent idea"]
+
+
+def test_claim_job_takes_a_queued_job_once(db, make_job):
+    job = make_job()
+
+    first = claim_job(db, job["_id"])
+    second = claim_job(db, job["_id"])
+
+    assert first["status"] == "running"
+    assert second is None
+
+
+def test_claim_job_skips_jobs_that_are_not_queued_or_not_runnable(db, make_job):
+    running = make_job(status="running")
+    done = make_job(status="done")
+    other = make_job(type_="other")
+    review = make_job(type_="review")
+
+    assert claim_job(db, running["_id"]) is None
+    assert claim_job(db, done["_id"]) is None
+    assert claim_job(db, other["_id"]) is None
+    assert claim_job(db, review["_id"], ["plan"]) is None
+    assert claim_job(db, ObjectId()) is None
+    assert db.jobs.find_one({"_id": done["_id"]})["status"] == "done"
+
+
+def test_process_job_by_id_runs_a_queued_job_and_skips_it_the_second_time(
+    db, make_job, fake_runner
+):
+    job = make_job()
+    runners = Runners(plan=fake_runner)
+
+    assert process_job_by_id(db, str(job["_id"]), runners) == "done"
+    assert process_job_by_id(db, str(job["_id"]), runners) is None
+    assert len(fake_runner.calls) == 1
+
+
+def test_process_job_by_id_ignores_bad_ids(db, fake_runner):
+    runners = Runners(plan=fake_runner)
+
+    assert process_job_by_id(db, "not-an-object-id", runners) is None
+    assert process_job_by_id(db, str(ObjectId()), runners) is None
+    assert fake_runner.calls == []
