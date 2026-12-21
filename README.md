@@ -50,10 +50,13 @@ Set in `.env` (see `.env.example`). Never commit `.env`.
 | `MONGODB_URI` | yes | | MongoDB connection string, the same database as the API. |
 | `GEMINI_API_KEY` | unless fake crew | | Gemini API key for the agents (https://aistudio.google.com/apikey). |
 | `LLM_MODEL` | | `gemini/gemini-3.8-flash` | Model for all agents, in CrewAI's `gemini/<model-name>` form (`.env.example` sets `gemini/gemini-3.1-flash-lite`). |
+| `LLM_FALLBACK_MODEL` | | (empty) | Optional second model, same form as `LLM_MODEL`. Used once for a call that still fails with 429 or 503 after 3 retries. |
 | `CREW_MAX_TOKENS` | | `16000` | Max output tokens per agent step. |
 | `USE_FAKE_CREW` | | `false` | `true` returns sample posts instead of calling Gemini. |
 | `FAKE_CREW_DELAY_SECONDS` | | `3` | How long a fake job takes. |
-| `POLL_INTERVAL_SECONDS` | | `5` | Seconds between worker polls when no job is queued. |
+| `REDIS_URL` | | (empty) | Optional Redis, e.g. `redis://localhost:6379`; use the same value as the API. Jobs are then picked up from `jobs:<type>` as soon as the API pushes them. See [Redis](#redis-optional). |
+| `AGENT_CONCURRENCY` | | `2` | Most jobs run at the same time. Each running job uses Gemini quota. |
+| `POLL_INTERVAL_SECONDS` | | `5` | Seconds between worker polls when no job is queued (and the longest the worker waits on Redis before polling). |
 | `JOB_STALE_MINUTES` | | `15` | A job left `running` this long (e.g. after a crash) is picked up again. |
 | `WORKER_ENABLED` | | `true` | `false` runs the HTTP service without the background worker. |
 | `CREWAI_DISABLE_TELEMETRY` | | | Set to `true` to turn off CrewAI's anonymous usage telemetry. |
@@ -61,6 +64,32 @@ Set in `.env` (see `.env.example`). Never commit `.env`.
 | `AWS_REGION` | | `us-east-1` | Region of the S3 bucket. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | | | AWS credentials for S3, if not provided by the environment. |
 | `LOCAL_UPLOAD_DIR` | | `../local-storage` | Folder for uploads when `S3_BUCKET` is empty. The default is a `local-storage` folder next to this repo's folder, where the API writes by default; set the same absolute path in both if the repos are not cloned side by side. |
+
+## Redis (optional)
+
+Redis only makes pickup faster. [CreatorKit-api](https://github.com/hansikhagarine31/CreatorKit-api)
+saves each job in MongoDB, then `LPUSH`es its id onto `jobs:plan`, `jobs:repurpose` or
+`jobs:review`. With `REDIS_URL` set (the same value in both `.env` files), this service blocks
+on those lists with `BRPOP`, loads the job from MongoDB and runs it. MongoDB stays the source of
+truth, so nothing depends on Redis being up:
+
+- **Claiming.** A job is claimed with one update (`status: queued` to `running`). If the job is
+  missing, not queued any more, or another worker or thread took it first, the message is
+  skipped, so a job never runs twice, even with duplicate messages or several workers.
+- **Fallback.** With `REDIS_URL` unset, or Redis unreachable, the worker polls MongoDB every
+  `POLL_INTERVAL_SECONDS`, as it always did. After an outage it logs one warning, keeps
+  working, and tries Redis again every 5 seconds without restarting. The poll also runs when
+  Redis has no message, which picks up jobs pushed while Redis was down and jobs left
+  `running` after a crash.
+- **Concurrency.** `AGENT_CONCURRENCY` (default 2) is the most jobs running at once.
+- `GET /health` reports `redis`: `up`, `down` or `disabled`.
+
+## Busy model
+
+When Gemini answers 429 or 503, each model call is retried up to 3 times, waiting 2, 5 and 12
+seconds. If it still fails and `LLM_FALLBACK_MODEL` is set, that call runs once on the fallback
+model. If that fails too, or no fallback is set, the job is marked `failed` with a message that
+says the model is busy. Other errors are not retried.
 
 ## Run
 
