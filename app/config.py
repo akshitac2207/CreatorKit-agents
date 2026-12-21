@@ -20,6 +20,7 @@ class Settings:
     gemini_api_key: str | None
     llm_fallback_model: str | None
     crew_max_tokens: int
+    redis_url: str | None
     poll_interval_seconds: float
     agent_concurrency: int
     job_stale_minutes: float
@@ -38,6 +39,7 @@ def load_settings() -> Settings:
         gemini_api_key=os.getenv("GEMINI_API_KEY") or None,
         llm_fallback_model=os.getenv("LLM_FALLBACK_MODEL") or None,
         crew_max_tokens=int(os.getenv("CREW_MAX_TOKENS", "16000")),
+        redis_url=os.getenv("REDIS_URL") or None,
         poll_interval_seconds=float(os.getenv("POLL_INTERVAL_SECONDS", "5")),
         agent_concurrency=max(1, int(os.getenv("AGENT_CONCURRENCY", "2"))),
         job_stale_minutes=float(os.getenv("JOB_STALE_MINUTES", "15")),

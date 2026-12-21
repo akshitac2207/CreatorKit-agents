@@ -13,6 +13,7 @@ from app.fake_crew import (
     make_fake_review_runner,
 )
 from app.jobs import Runners
+from app.redis_queue import RedisQueue
 from app.storage import make_source_reader
 from app.worker import Worker
 
@@ -76,6 +77,7 @@ async def lifespan(app: FastAPI):
             poll_interval=settings.poll_interval_seconds,
             stale_after=timedelta(minutes=settings.job_stale_minutes),
             concurrency=settings.agent_concurrency,
+            queue=RedisQueue(settings.redis_url) if settings.redis_url else None,
         )
         worker.start()
         app.state.worker = worker
@@ -104,5 +106,6 @@ def health():
         "storage": "s3" if settings.s3_bucket else "local",
         "db": db_state,
         "worker": "running" if worker and worker.running else "stopped",
+        "redis": worker.redis_status if worker else "disabled",
         "model": FAKE_MODEL_NAME if settings.use_fake_crew else settings.llm_model,
     }

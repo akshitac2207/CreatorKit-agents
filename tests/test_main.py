@@ -21,6 +21,7 @@ def test_health_reports_db_and_worker(monkeypatch):
         "storage": "local",
         "db": "up",
         "worker": "stopped",
+        "redis": "disabled",
         "model": "gemini/gemini-3.8-flash",
     }
 

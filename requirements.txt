@@ -4,3 +4,4 @@ uvicorn==0.56.0
 pymongo==4.20.2
 python-dotenv==1.2.4
 boto3==1.44.20
+redis==8.2.1
