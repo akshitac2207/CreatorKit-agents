@@ -23,7 +23,7 @@ class Settings:
     redis_url: str | None
     poll_interval_seconds: float
     agent_concurrency: int
-    job_stale_minutes: float
+    stale_job_minutes: float
     worker_enabled: bool
     use_fake_crew: bool
     fake_crew_delay_seconds: float
@@ -42,7 +42,10 @@ def load_settings() -> Settings:
         redis_url=os.getenv("REDIS_URL") or None,
         poll_interval_seconds=float(os.getenv("POLL_INTERVAL_SECONDS", "5")),
         agent_concurrency=max(1, int(os.getenv("AGENT_CONCURRENCY", "2"))),
-        job_stale_minutes=float(os.getenv("JOB_STALE_MINUTES", "15")),
+        # JOB_STALE_MINUTES is the old name; still read so an existing .env keeps working.
+        stale_job_minutes=float(
+            os.getenv("STALE_JOB_MINUTES") or os.getenv("JOB_STALE_MINUTES") or "15"
+        ),
         worker_enabled=_bool(os.getenv("WORKER_ENABLED"), True),
         use_fake_crew=_bool(os.getenv("USE_FAKE_CREW"), False),
         fake_crew_delay_seconds=float(os.getenv("FAKE_CREW_DELAY_SECONDS", "3")),

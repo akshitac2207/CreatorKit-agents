@@ -75,7 +75,7 @@ async def lifespan(app: FastAPI):
             db,
             runners,
             poll_interval=settings.poll_interval_seconds,
-            stale_after=timedelta(minutes=settings.job_stale_minutes),
+            stale_after=timedelta(minutes=settings.stale_job_minutes),
             concurrency=settings.agent_concurrency,
             queue=RedisQueue(settings.redis_url) if settings.redis_url else None,
         )

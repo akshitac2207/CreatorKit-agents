@@ -214,3 +214,27 @@ def test_process_job_by_id_ignores_bad_ids(db, fake_runner):
     assert process_job_by_id(db, "not-an-object-id", runners) is None
     assert process_job_by_id(db, str(ObjectId()), runners) is None
     assert fake_runner.calls == []
+
+
+def test_a_job_running_for_5_minutes_is_not_reclaimed_with_the_default_setting(db, make_job):
+    from app.config import load_settings
+
+    make_job(status="running", age=timedelta(minutes=5), updated_age=timedelta(minutes=5))
+    stale_after = timedelta(minutes=load_settings().stale_job_minutes)
+
+    assert stale_after >= timedelta(minutes=15)
+    assert claim_next_job(db, stale_after) is None
+
+
+def test_stale_job_minutes_is_read_from_the_environment(monkeypatch):
+    from app.config import load_settings
+
+    monkeypatch.delenv("STALE_JOB_MINUTES", raising=False)
+    monkeypatch.delenv("JOB_STALE_MINUTES", raising=False)
+    assert load_settings().stale_job_minutes == 15
+
+    monkeypatch.setenv("JOB_STALE_MINUTES", "20")
+    assert load_settings().stale_job_minutes == 20
+
+    monkeypatch.setenv("STALE_JOB_MINUTES", "30")
+    assert load_settings().stale_job_minutes == 30

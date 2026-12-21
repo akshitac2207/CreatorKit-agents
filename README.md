@@ -57,7 +57,7 @@ Set in `.env` (see `.env.example`). Never commit `.env`.
 | `REDIS_URL` | | (empty) | Optional Redis, e.g. `redis://localhost:6379`; use the same value as the API. Jobs are then picked up from `jobs:<type>` as soon as the API pushes them. See [Redis](#redis-optional). |
 | `AGENT_CONCURRENCY` | | `2` | Most jobs run at the same time. Each running job uses Gemini quota. |
 | `POLL_INTERVAL_SECONDS` | | `5` | Seconds between worker polls when no job is queued (and the longest the worker waits on Redis before polling). |
-| `JOB_STALE_MINUTES` | | `15` | A job left `running` this long (e.g. after a crash) is picked up again. |
+| `STALE_JOB_MINUTES` | | `15` | A job left `running` this long without progress (e.g. after a crash) is picked up again. The clock restarts each time a step starts, so it must exceed your slowest single step, including model retries and the fallback call. Old name `JOB_STALE_MINUTES` still works. |
 | `WORKER_ENABLED` | | `true` | `false` runs the HTTP service without the background worker. |
 | `CREWAI_DISABLE_TELEMETRY` | | | Set to `true` to turn off CrewAI's anonymous usage telemetry. |
 | `S3_BUCKET` | | (empty) | With a bucket set, uploaded sources are read from S3 (needs `s3:GetObject`). |
