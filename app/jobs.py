@@ -19,6 +19,7 @@ from app.crew import (
     RepurposeRunner,
     ReviewRunner,
 )
+from app.resilience import BUSY_MESSAGE, is_overloaded
 from app.review import NEEDS_LOGS_MESSAGE, ReviewCheckFailed, check_review, has_logs, review_result
 from app.schemas import (
     BrandVoice,
@@ -265,7 +266,8 @@ def process_job(db: Database, job: dict, runners: Runners) -> str:
         return "failed"
     except Exception as err:  # noqa: BLE001 - any crew/LLM failure fails the job, not the worker
         log.exception("%s job %s failed", job["type"].capitalize(), job["_id"])
-        _finish(db, job, "failed", {"error": f"{type(err).__name__}: {err}"})
+        message = BUSY_MESSAGE if is_overloaded(err) else f"{type(err).__name__}: {err}"
+        _finish(db, job, "failed", {"error": message})
         return "failed"
     _finish(db, job, "done", result)
     return "done"

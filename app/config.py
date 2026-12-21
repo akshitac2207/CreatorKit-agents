@@ -18,6 +18,7 @@ class Settings:
     mongodb_uri: str | None
     llm_model: str
     gemini_api_key: str | None
+    llm_fallback_model: str | None
     crew_max_tokens: int
     poll_interval_seconds: float
     job_stale_minutes: float
@@ -34,6 +35,7 @@ def load_settings() -> Settings:
         mongodb_uri=os.getenv("MONGODB_URI"),
         llm_model=os.getenv("LLM_MODEL", DEFAULT_LLM_MODEL),
         gemini_api_key=os.getenv("GEMINI_API_KEY") or None,
+        llm_fallback_model=os.getenv("LLM_FALLBACK_MODEL") or None,
         crew_max_tokens=int(os.getenv("CREW_MAX_TOKENS", "16000")),
         poll_interval_seconds=float(os.getenv("POLL_INTERVAL_SECONDS", "5")),
         job_stale_minutes=float(os.getenv("JOB_STALE_MINUTES", "15")),

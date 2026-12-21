@@ -39,7 +39,12 @@ def build_runners(settings: Settings) -> Runners:
             "GEMINI_API_KEY is not set. Add it to .env, or set USE_FAKE_CREW=true "
             "or WORKER_ENABLED=false."
         )
-    model = (settings.llm_model, settings.gemini_api_key, settings.crew_max_tokens)
+    model = (
+        settings.llm_model,
+        settings.gemini_api_key,
+        settings.crew_max_tokens,
+        settings.llm_fallback_model,
+    )
     return Runners(
         plan=make_plan_runner(*model),
         repurpose=make_repurpose_runner(*model),

@@ -9,6 +9,7 @@ from collections.abc import Callable
 
 from crewai import LLM, Agent, Crew, Process, Task
 
+from app.resilience import make_resilient
 from app.review import review_brief
 from app.schemas import (
     DAYS_PER_PLAN,
@@ -79,9 +80,23 @@ def _next_step_callback(
 CREATIVE_TEMPERATURE = 1.2
 
 
-def build_llm(model: str, api_key: str, max_tokens: int, temperature: float | None = None) -> LLM:
-    # Pass the key explicitly: CrewAI would otherwise prefer GOOGLE_API_KEY if one is set.
-    return LLM(model=model, api_key=api_key, max_output_tokens=max_tokens, temperature=temperature)
+def build_llm(
+    model: str,
+    api_key: str,
+    max_tokens: int,
+    temperature: float | None = None,
+    fallback_model: str | None = None,
+) -> LLM:
+    """The model, retried on Gemini 429/503 and then run on fallback_model (if set)."""
+
+    def make(name: str) -> LLM:
+        # Pass the key explicitly: CrewAI would otherwise prefer GOOGLE_API_KEY if one is set.
+        return LLM(
+            model=name, api_key=api_key, max_output_tokens=max_tokens, temperature=temperature
+        )
+
+    fallback = make(fallback_model) if fallback_model and fallback_model != model else None
+    return make_resilient(make(model), fallback)
 
 
 def _caption_agent(llm: LLM) -> Agent:
@@ -172,9 +187,11 @@ def build_plan_crew(
     )
 
 
-def make_plan_runner(model: str, api_key: str, max_tokens: int) -> PlanRunner:
-    llm = build_llm(model, api_key, max_tokens)
-    creative_llm = build_llm(model, api_key, max_tokens, CREATIVE_TEMPERATURE)
+def make_plan_runner(
+    model: str, api_key: str, max_tokens: int, fallback_model: str | None = None
+) -> PlanRunner:
+    llm = build_llm(model, api_key, max_tokens, fallback_model=fallback_model)
+    creative_llm = build_llm(model, api_key, max_tokens, CREATIVE_TEMPERATURE, fallback_model)
 
     def run(plan_input: PlanInput, on_step: StepReporter = _ignore_step) -> WeekPlan:
         crew = build_plan_crew(llm, on_step, creative_llm)
@@ -260,8 +277,10 @@ def tidy_drafts(drafts: DraftSet, count: int) -> DraftSet:
     return DraftSet(posts=[p.model_copy(update={"day": i}) for i, p in enumerate(posts, 1)])
 
 
-def make_repurpose_runner(model: str, api_key: str, max_tokens: int) -> RepurposeRunner:
-    llm = build_llm(model, api_key, max_tokens)
+def make_repurpose_runner(
+    model: str, api_key: str, max_tokens: int, fallback_model: str | None = None
+) -> RepurposeRunner:
+    llm = build_llm(model, api_key, max_tokens, fallback_model=fallback_model)
 
     def run(job_input: RepurposeInput, text: str, on_step: StepReporter = _ignore_step) -> DraftSet:
         crew = build_repurpose_crew(llm, on_step)
@@ -333,8 +352,10 @@ def _window_text(review_input: ReviewInput) -> str:
     return f"{start:%a %d %b} to {end:%a %d %b %Y}"
 
 
-def make_review_runner(model: str, api_key: str, max_tokens: int) -> ReviewRunner:
-    llm = build_llm(model, api_key, max_tokens)
+def make_review_runner(
+    model: str, api_key: str, max_tokens: int, fallback_model: str | None = None
+) -> ReviewRunner:
+    llm = build_llm(model, api_key, max_tokens, fallback_model=fallback_model)
 
     def run(review_input: ReviewInput, on_step: StepReporter = _ignore_step) -> WeeklyReview:
         crew = build_review_crew(llm)
