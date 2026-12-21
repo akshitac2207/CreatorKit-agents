@@ -1,4 +1,10 @@
-from app.crew import PLAN_STEPS, build_llm, build_plan_crew, previous_ideas_brief
+from app.crew import (
+    CREATIVE_TEMPERATURE,
+    PLAN_STEPS,
+    build_llm,
+    build_plan_crew,
+    previous_ideas_brief,
+)
 from app.schemas import IdeaList, PostDraft, ScriptList, WeekPlan
 
 
@@ -72,3 +78,15 @@ def test_trend_scout_prompt_lists_the_previous_ideas():
 
 def test_trend_scout_prompt_has_no_avoid_section_without_previous_ideas():
     assert previous_ideas_brief([]) == ""
+
+
+def test_trend_scout_and_script_writer_run_hotter_than_the_caption_agent():
+    model = "gemini/gemini-3.8-flash"
+    llm = build_llm(model, "test-key", 16000)
+    creative = build_llm(model, "test-key", 16000, CREATIVE_TEMPERATURE)
+
+    scout, writer, caption = build_plan_crew(llm, creative_llm=creative).agents
+
+    assert scout.llm.temperature == writer.llm.temperature == CREATIVE_TEMPERATURE
+    assert CREATIVE_TEMPERATURE > 1.0
+    assert caption.llm.temperature is None

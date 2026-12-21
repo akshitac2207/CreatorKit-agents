@@ -74,9 +74,14 @@ def _next_step_callback(
     return callback
 
 
-def build_llm(model: str, api_key: str, max_tokens: int) -> LLM:
+# Trend-scout and Script-writer run a little hotter than the provider default (Gemini: 1.0)
+# so ideas and hooks vary more from week to week.
+CREATIVE_TEMPERATURE = 1.2
+
+
+def build_llm(model: str, api_key: str, max_tokens: int, temperature: float | None = None) -> LLM:
     # Pass the key explicitly: CrewAI would otherwise prefer GOOGLE_API_KEY if one is set.
-    return LLM(model=model, api_key=api_key, max_output_tokens=max_tokens)
+    return LLM(model=model, api_key=api_key, max_output_tokens=max_tokens, temperature=temperature)
 
 
 def _caption_agent(llm: LLM) -> Agent:
@@ -92,7 +97,11 @@ def _caption_agent(llm: LLM) -> Agent:
     )
 
 
-def build_plan_crew(llm: LLM, on_step: StepReporter = _ignore_step) -> Crew:
+def build_plan_crew(
+    llm: LLM, on_step: StepReporter = _ignore_step, creative_llm: LLM | None = None
+) -> Crew:
+    """creative_llm runs Trend-scout and Script-writer; it defaults to llm."""
+    creative_llm = creative_llm or llm
     trend_scout = Agent(
         role="Trend-scout",
         goal="Find a week of timely, specific post ideas that fit the creator's niche and goal.",
@@ -101,7 +110,7 @@ def build_plan_crew(llm: LLM, on_step: StepReporter = _ignore_step) -> Crew:
             "so you rely on what you know about recurring formats, seasonal moments and "
             "evergreen questions in the niche, and you never invent statistics."
         ),
-        llm=llm,
+        llm=creative_llm,
         allow_delegation=False,
     )
     script_writer = Agent(
@@ -111,7 +120,7 @@ def build_plan_crew(llm: LLM, on_step: StepReporter = _ignore_step) -> Crew:
             "You write reels and shorts. Your hooks earn the next three seconds, your scripts "
             "are conversational and tight, and every script ends with one clear ask."
         ),
-        llm=llm,
+        llm=creative_llm,
         allow_delegation=False,
     )
     caption_writer = _caption_agent(llm)
@@ -165,9 +174,10 @@ def build_plan_crew(llm: LLM, on_step: StepReporter = _ignore_step) -> Crew:
 
 def make_plan_runner(model: str, api_key: str, max_tokens: int) -> PlanRunner:
     llm = build_llm(model, api_key, max_tokens)
+    creative_llm = build_llm(model, api_key, max_tokens, CREATIVE_TEMPERATURE)
 
     def run(plan_input: PlanInput, on_step: StepReporter = _ignore_step) -> WeekPlan:
-        crew = build_plan_crew(llm, on_step)
+        crew = build_plan_crew(llm, on_step, creative_llm)
         on_step(PLAN_STEPS[0])
         output = crew.kickoff(
             inputs={
