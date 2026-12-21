@@ -21,6 +21,7 @@ class Settings:
     llm_fallback_model: str | None
     crew_max_tokens: int
     poll_interval_seconds: float
+    agent_concurrency: int
     job_stale_minutes: float
     worker_enabled: bool
     use_fake_crew: bool
@@ -38,6 +39,7 @@ def load_settings() -> Settings:
         llm_fallback_model=os.getenv("LLM_FALLBACK_MODEL") or None,
         crew_max_tokens=int(os.getenv("CREW_MAX_TOKENS", "16000")),
         poll_interval_seconds=float(os.getenv("POLL_INTERVAL_SECONDS", "5")),
+        agent_concurrency=max(1, int(os.getenv("AGENT_CONCURRENCY", "2"))),
         job_stale_minutes=float(os.getenv("JOB_STALE_MINUTES", "15")),
         worker_enabled=_bool(os.getenv("WORKER_ENABLED"), True),
         use_fake_crew=_bool(os.getenv("USE_FAKE_CREW"), False),

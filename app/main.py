@@ -75,6 +75,7 @@ async def lifespan(app: FastAPI):
             runners,
             poll_interval=settings.poll_interval_seconds,
             stale_after=timedelta(minutes=settings.job_stale_minutes),
+            concurrency=settings.agent_concurrency,
         )
         worker.start()
         app.state.worker = worker
