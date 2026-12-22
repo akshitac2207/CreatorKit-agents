@@ -8,7 +8,7 @@ A background worker claims queued jobs from MongoDB (written by `POST /jobs` in
 results back. The web app ([CreatorKit-web](https://github.com/hansikhagarine31/CreatorKit-web))
 polls `GET /jobs/:id` on the API; this service is never called directly by the web app.
 
-It handles two job types:
+It handles these job types:
 
 - `plan`: **Trend-scout** (7 ideas) -> **Script-writer** (hook, script, call to action) ->
   **Caption agent** (caption, hashtags).
@@ -16,7 +16,24 @@ It handles two job types:
   -> **Caption agent**. The source is `input.text` (pasted) or `input.source.key`, a file
   uploaded through `POST /uploads` on the API, read from S3 when `S3_BUCKET` is set and
   from `LOCAL_UPLOAD_DIR` otherwise. `.srt` and `.vtt` subtitles are reduced to their spoken
-  lines; the cleaned text may be at most 50,000 characters.
+  lines; the cleaned text may be at most 50,000 characters. The Repurposer uses only facts
+  that are in the source. Each post in `result.posts` has a `sourceQuote` (at most 25 words,
+  copied from the source; a check sends the Repurposer back once if a quote is not in the
+  source, and drops posts whose quote still isn't). If the source is too thin for `count`
+  posts, fewer come back and `result.note` says why.
+- `transcribe`: `POST /voice/transcribe` in the API stores a clip (up to 5 MB) and queues
+  `{ audioKey, style }`. The clip is sent to Gemini with the instruction to transcribe exactly
+  what is said and add nothing: `roman` writes Hindi and Telugu in Roman letters as creators
+  type them on Instagram and keeps English words as spoken, `native` uses the native script,
+  `english` translates nothing and writes English only. The result is `{ text }`. Only the job
+  owner's own `uploads/<userId>/voice/` files are read, and the clip is deleted when the job
+  ends, done or failed. It uses the same retry and fallback model as the crews, and no extra
+  package (the Gemini client comes with CrewAI).
+
+When the creator's brand voice has a `contentStyle` of `hinglish`, `tenglish`, `hindi_script`
+or `telugu_script`, the plan and repurpose prompts tell the agents to write in that style, with
+two example lines, hashtags in English, and names and brand terms unchanged. `english` (the
+default) adds nothing, and the weekly review stays in English.
 
 While a crew runs, `progress` on the job records the current step. A finished job gets
 `status: "done"` and `result.posts`, and one draft document per post is added to `posts`.
@@ -25,7 +42,7 @@ not a live feed.
 
 To build screens without using Gemini quota, set `USE_FAKE_CREW=true`: plan jobs then get
 sample posts built from the job's niche, goal and platforms (repurpose jobs get drafts cut
-from the source text) after `FAKE_CREW_DELAY_SECONDS`, and no API key is needed. `/health`
+from the source text, transcribe jobs a short sample transcript) after `FAKE_CREW_DELAY_SECONDS`, and no API key is needed. `/health`
 reports `"model": "fake-crew"` while it is on.
 
 ## Setup
@@ -68,7 +85,7 @@ Set in `.env` (see `.env.example`). Never commit `.env`.
 ## Redis (optional)
 
 Redis only makes pickup faster. [CreatorKit-api](https://github.com/hansikhagarine31/CreatorKit-api)
-saves each job in MongoDB, then `LPUSH`es its id onto `jobs:plan`, `jobs:repurpose` or
+saves each job in MongoDB, then `LPUSH`es its id onto `jobs:plan`, `jobs:repurpose`, `jobs:transcribe` or
 `jobs:review`. With `REDIS_URL` set (the same value in both `.env` files), this service blocks
 on those lists with `BRPOP`, loads the job from MongoDB and runs it. MongoDB stays the source of
 truth, so nothing depends on Redis being up:
