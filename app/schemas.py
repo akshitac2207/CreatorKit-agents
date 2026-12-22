@@ -211,3 +211,59 @@ class WeeklyReview(BaseModel):
         if len(items) < MIN_SUGGESTIONS:
             raise ValueError(f"needs at least {MIN_SUGGESTIONS} suggestions")
         return items[:MAX_SUGGESTIONS]
+
+
+# Reel analysis (step 7). Each signal Instagram has said it ranks on gets its own score and
+# reason; the Reach Score is their weighted average, worked out in code (app/reel.py).
+REACH_SIGNALS = ("watch_time", "sends_per_reach", "likes_per_reach")
+
+
+class VideoRef(BaseModel):
+    """jobs.input.video, snapshotted by api/ from the user's videos document."""
+
+    key: str = Field(min_length=1)
+    contentType: str = "video/mp4"  # noqa: N815 - api/ field name
+    durationSeconds: float | None = None  # noqa: N815 - api/ field name
+    sizeBytes: int | None = None  # noqa: N815 - api/ field name
+
+
+class AnalyzeInput(BaseModel):
+    """jobs.input for an analyze job, as written by POST /jobs in api/."""
+
+    videoId: str = Field(min_length=1)  # noqa: N815 - api/ field name
+    video: VideoRef
+    niche: str = ""
+    goal: str = ""
+    caption: str = ""
+    voice: BrandVoice | None = None
+
+
+class SignalScore(BaseModel):
+    signal: str = Field(description=f"One of: {', '.join(REACH_SIGNALS)}")
+    score: int = Field(ge=0, le=100, description="0-100; 50 is an average reel in this niche")
+    reason: str = Field(
+        min_length=1,
+        description="What in this video drives the score, naming moments with timestamps (0:03)",
+    )
+    fix: str = Field(min_length=1, description="One concrete change that would raise it")
+
+
+class ReelAnalysis(BaseModel):
+    summary: str = Field(description="1-2 sentences on what the reel is and how it lands")
+    hook: str = Field(
+        description="What happens in the first 3 seconds and whether it stops a scroll"
+    )
+    signals: list[SignalScore] = Field(description="Exactly one score per signal")
+
+    @field_validator("signals")
+    @classmethod
+    def one_per_signal(cls, items: list[SignalScore]) -> list[SignalScore]:
+        by_signal: dict[str, SignalScore] = {}
+        for item in items:
+            name = item.signal.strip().lower().replace(" ", "_").replace("-", "_")
+            if name in REACH_SIGNALS and name not in by_signal:
+                by_signal[name] = item.model_copy(update={"signal": name})
+        missing = [s for s in REACH_SIGNALS if s not in by_signal]
+        if missing:
+            raise ValueError(f"missing a score for: {', '.join(missing)}")
+        return [by_signal[s] for s in REACH_SIGNALS]

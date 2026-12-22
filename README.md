@@ -65,6 +65,17 @@ Set in `.env` (see `.env.example`). Never commit `.env`.
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | | | AWS credentials for S3, if not provided by the environment. |
 | `LOCAL_UPLOAD_DIR` | | `../local-storage` | Folder for uploads when `S3_BUCKET` is empty. The default is a `local-storage` folder next to this repo's folder, where the API writes by default; set the same absolute path in both if the repos are not cloned side by side. |
 
+## Reel analysis and Reach Score (step 7)
+
+`analyze` jobs score one uploaded video. Gemini watches it (inline up to 18 MB, through the
+Gemini Files API above that, deleted afterwards) and scores watch time, sends per reach and
+likes per reach from 0 to 100, each with the reason behind it (with timestamps) and one fix.
+The Reach Score is their weighted average, worked out in code: watch time 50%, sends 30%,
+likes 20%. It uses the `google-genai` client that `crewai[google-genai]` already installs.
+Videos are read from S3 or `LOCAL_UPLOAD_DIR` up to `MAX_VIDEO_MB` (default 100, keep it the
+same as in api/). With `USE_FAKE_CREW` on, scores come from the video's length and caption only
+and say so.
+
 ## Redis (optional)
 
 Redis only makes pickup faster. [CreatorKit-api](https://github.com/hansikhagarine31/CreatorKit-api)

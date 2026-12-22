@@ -30,6 +30,8 @@ class Settings:
     s3_bucket: str | None
     aws_region: str
     upload_dir: str
+    # Largest video an analyze job reads; keep it equal to MAX_VIDEO_MB in api/.
+    max_video_mb: int = 100
 
 
 def load_settings() -> Settings:
@@ -52,4 +54,5 @@ def load_settings() -> Settings:
         s3_bucket=os.getenv("S3_BUCKET") or None,
         aws_region=os.getenv("AWS_REGION") or "us-east-1",
         upload_dir=os.getenv("LOCAL_UPLOAD_DIR") or DEFAULT_UPLOAD_DIR,
+        max_video_mb=max(1, int(os.getenv("MAX_VIDEO_MB", "100"))),
     )
