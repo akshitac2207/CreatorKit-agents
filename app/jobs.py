@@ -181,7 +181,7 @@ def _save_posts(
     inserted = db.posts.insert_many([_post_document(job, d, timestamp) for d in drafts])
     return [
         {
-            **draft.model_dump(),
+            **draft.model_dump(exclude_none=True),
             "postId": str(post_id),
             "voice_warnings": voice_warnings(draft, voice),
         }
@@ -246,6 +246,8 @@ def _run_repurpose(db: Database, job: dict, runners: Runners) -> dict:
     drafts: DraftSet = runners.repurpose(job_input, text, _step_reporter(db, job))
     posts = _save_posts(db, job, drafts.posts, job_input.voice)
     result = {"posts": posts, "sourceCharacters": len(text)}
+    if drafts.note:
+        result["note"] = drafts.note  # e.g. why there are fewer posts than requested
     if job_input.source:
         result["fileName"] = job_input.source.fileName
     return result

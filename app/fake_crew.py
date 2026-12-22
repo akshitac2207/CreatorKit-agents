@@ -213,6 +213,7 @@ def fake_repurpose(job_input: RepurposeInput, text: str) -> DraftSet:
                     _words(first, 4),
                     _THUMBNAIL_LINES[i % len(_THUMBNAIL_LINES)],
                 ],
+                sourceQuote=" ".join(first.split()[:25]),
             )
         )
     return DraftSet(posts=_voiced(posts, job_input.voice))

@@ -71,6 +71,10 @@ class PostDraft(BaseModel):
         default_factory=list,
         description="3 short thumbnail text ideas, 2-6 words each, in the brand voice",
     )
+    # Repurpose posts only: the words of the source this post is built on (at most 25).
+    sourceQuote: str | None = Field(  # noqa: N815 - name in result.posts, like api/ fields
+        default=None, description="Leave empty: the service fills this in from the source"
+    )
 
     @field_validator("thumbnail_ideas")
     @classmethod
@@ -101,6 +105,8 @@ class DraftSet(BaseModel):
     """Posts cut from one source by the repurpose crew; day is the posting order."""
 
     posts: list[PostDraft]
+    # Why there are fewer posts than requested, when the source was too thin.
+    note: str = Field(default="", description="Leave empty: the service fills this in")
 
 
 class SourceRef(BaseModel):
@@ -137,7 +143,9 @@ class TranscribeInput(BaseModel):
 class Cut(BaseModel):
     day: int = Field(description="Posting order, 1 to the number of posts")
     idea: str = Field(description="One-line title for the post")
-    source_quote: str = Field(description="Short excerpt copied from the source, under 30 words")
+    source_quote: str = Field(
+        description="Words copied exactly from the source, at most 25 words, never reworded"
+    )
     platform: str = Field(description="Best platform for this post, from the creator's list")
     hook: str = Field(description="Opening line that stops the scroll, under 15 words")
     script: str = Field(description="Short-form video script, 30-60 seconds when read aloud")
@@ -146,6 +154,10 @@ class Cut(BaseModel):
 
 class CutList(BaseModel):
     cuts: list[Cut]
+    note: str = Field(
+        default="",
+        description="If fewer cuts than requested, one sentence on why the source is too thin",
+    )
 
 
 class ReviewLog(BaseModel):
