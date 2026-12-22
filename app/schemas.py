@@ -21,6 +21,8 @@ class BrandVoice(BaseModel):
     tone: str = ""
     samplePhrases: list[str] = Field(default_factory=list)  # noqa: N815 - api/ field name
     wordsToAvoid: list[str] = Field(default_factory=list)  # noqa: N815 - api/ field name
+    # english, hinglish, tenglish, hindi_script or telugu_script (see voice.py)
+    contentStyle: str = "english"  # noqa: N815 - api/ field name
 
 
 class PlanInput(BaseModel):

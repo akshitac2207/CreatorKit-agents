@@ -371,7 +371,7 @@ def make_review_runner(
                 "goal": review_input.goal or "grow an audience",
                 "platforms": ", ".join(review_input.platforms) or "any short-form platform",
                 "posts": review_brief(review_input),
-                "voice": voice_brief(review_input.voice),
+                "voice": voice_brief(review_input.voice, style=False),
             }
         )
         review = output.pydantic
