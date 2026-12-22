@@ -191,19 +191,40 @@ def test_another_users_audio_key_is_refused_and_left_alone(db, make_job, storage
     assert path.exists()
 
 
-def test_a_missing_clip_or_silence_fails_with_a_readable_error(db, make_job, storage):
+def test_a_missing_clip_fails_with_a_readable_error(db, make_job, storage):
     user = ObjectId()
     missing = f"uploads/{user}/voice/{ObjectId()}.wav"
-    first = make_job(type_="transcribe", input_={"audioKey": missing, "style": "roman"})
-    key, _ = make_audio(storage, user)
-    second = make_job(type_="transcribe", input_={"audioKey": key, "style": "roman"})
-    db.jobs.update_many({}, {"$set": {"userId": user}})
+    job = make_job(type_="transcribe", input_={"audioKey": missing, "style": "roman"})
+    db.jobs.update_one({"_id": job["_id"]}, {"$set": {"userId": user}})
 
-    process_next_job(db, runners_for(storage, FakeGemini(text="  ")), STALE)
-    process_next_job(db, runners_for(storage, FakeGemini(text="  ")), STALE)
+    status = process_next_job(db, runners_for(storage, FakeGemini()), STALE)
 
-    assert "not found" in db.jobs.find_one({"_id": first["_id"]})["result"]["error"]
-    assert "No speech" in db.jobs.find_one({"_id": second["_id"]})["result"]["error"]
+    assert status == "failed"
+    assert "not found" in db.jobs.find_one({"_id": job["_id"]})["result"]["error"]
+
+
+@pytest.mark.parametrize("reply", ["", "   \n", None])
+def test_no_speech_gives_an_empty_text_not_a_failure(db, make_job, storage, reply):
+    user = ObjectId()
+    key, path = make_audio(storage, user)
+    job = make_job(type_="transcribe", input_={"audioKey": key, "style": "roman"})
+    db.jobs.update_one({"_id": job["_id"]}, {"$set": {"userId": user}})
+
+    status = process_next_job(db, runners_for(storage, FakeGemini(text=reply)), STALE)
+
+    stored = db.jobs.find_one({"_id": job["_id"]})
+    assert status == "done"
+    assert stored["result"] == {"text": ""}
+    assert not path.exists()  # the clip is still deleted
+
+
+def test_the_instruction_tells_the_model_to_return_nothing_rather_than_invent():
+    for style in ("roman", "native", "english"):
+        instruction = transcribe_instruction(style)
+        assert "If no speech is audible, or you cannot understand it, return an empty string." in (
+            instruction
+        )
+        assert "Never invent or complete sentences." in instruction
 
 
 def test_own_voice_key_checks_shape_and_owner():

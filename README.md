@@ -25,7 +25,8 @@ It handles these job types:
   `{ audioKey, style }`. The clip is sent to Gemini with the instruction to transcribe exactly
   what is said and add nothing: `roman` writes Hindi and Telugu in Roman letters as creators
   type them on Instagram and keeps English words as spoken, `native` uses the native script,
-  `english` translates nothing and writes English only. The result is `{ text }`. Only the job
+  `english` translates nothing and writes English only. The result is `{ text }`; with no
+  audible or understandable speech the text is an empty string, not a failure. Only the job
   owner's own `uploads/<userId>/voice/` files are read, and the clip is deleted when the job
   ends, done or failed. It uses the same retry and fallback model as the crews, and no extra
   package (the Gemini client comes with CrewAI).

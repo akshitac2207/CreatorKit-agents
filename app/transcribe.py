@@ -18,7 +18,8 @@ AUDIO_TYPES = {"webm": "audio/webm", "mp4": "audio/mp4", "ogg": "audio/ogg", "wa
 
 BASE_INSTRUCTION = (
     "Transcribe exactly what is said in this audio. Add no words, no summary and no "
-    "commentary. Reply with the transcript only."
+    "commentary. Reply with the transcript only. If no speech is audible, or you cannot "
+    "understand it, return an empty string. Never invent or complete sentences."
 )
 STYLE_INSTRUCTIONS = {
     "roman": (

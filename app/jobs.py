@@ -291,10 +291,8 @@ def _run_transcribe(db: Database, job: dict, runners: Runners) -> dict:
         text = runners.transcribe(job_input, audio, audio_mime(key), _step_reporter(db, job))
     finally:
         _delete_audio(runners, key)  # the clip is temporary: gone once the job is over
-    text = text.strip()
-    if not text:
-        raise JobFailed("No speech was found in the audio.")
-    return {"text": text}
+    # Silence or unintelligible audio gives an empty transcript, which is a result, not a failure.
+    return {"text": text.strip()}
 
 
 RUN = {
