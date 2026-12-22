@@ -15,9 +15,11 @@ from app.crew import (
     PLAN_STEPS,
     REPURPOSE_STEPS,
     REVIEW_STEPS,
+    TRANSCRIBE_STEPS,
     PlanRunner,
     RepurposeRunner,
     ReviewRunner,
+    TranscribeRunner,
 )
 from app.resilience import BUSY_MESSAGE, is_overloaded
 from app.review import NEEDS_LOGS_MESSAGE, ReviewCheckFailed, check_review, has_logs, review_result
@@ -28,20 +30,27 @@ from app.schemas import (
     PostDraft,
     RepurposeInput,
     ReviewInput,
+    TranscribeInput,
     WeekPlan,
 )
 from app.sources import MAX_SOURCE_CHARS, normalise, source_text
-from app.storage import SourceError, SourceReader
+from app.storage import MAX_AUDIO_BYTES, SourceDeleter, SourceError, SourceReader
+from app.transcribe import audio_mime, own_voice_key
 from app.voice import voice_warnings
 
 log = logging.getLogger(__name__)
 
 # Job types this service runs.
-SUPPORTED_TYPES = ["plan", "repurpose", "review"]
+SUPPORTED_TYPES = ["plan", "repurpose", "review", "transcribe"]
 # Plan jobs tell the Trend-scout which ideas the user posted recently, so it won't repeat them.
 IDEAS_LOOKBACK_DAYS = 14
 MAX_PREVIOUS_IDEAS = 60
-STEPS = {"plan": PLAN_STEPS, "repurpose": REPURPOSE_STEPS, "review": REVIEW_STEPS}
+STEPS = {
+    "plan": PLAN_STEPS,
+    "repurpose": REPURPOSE_STEPS,
+    "review": REVIEW_STEPS,
+    "transcribe": TRANSCRIBE_STEPS,
+}
 
 
 @dataclass(frozen=True)
@@ -51,7 +60,9 @@ class Runners:
     plan: PlanRunner | None = None
     repurpose: RepurposeRunner | None = None
     review: ReviewRunner | None = None
-    read_source: SourceReader | None = None  # for repurpose jobs with an uploaded file
+    transcribe: TranscribeRunner | None = None
+    read_source: SourceReader | None = None  # for repurpose jobs and transcribe audio
+    delete_source: SourceDeleter | None = None  # removes a transcribe job's audio when done
 
     @property
     def types(self) -> list[str]:
@@ -254,7 +265,42 @@ def _run_review(db: Database, job: dict, runners: Runners) -> dict:
     return review_result(review, review_input, window)
 
 
-RUN = {"plan": _run_plan, "repurpose": _run_repurpose, "review": _run_review}
+def _delete_audio(runners: Runners, key: str) -> None:
+    if runners.delete_source is None:
+        return
+    try:
+        runners.delete_source(key)
+    except Exception:  # noqa: BLE001 - the API's sweep deletes it later; never fail the job
+        log.warning("Could not delete audio %s", key, exc_info=True)
+
+
+def _run_transcribe(db: Database, job: dict, runners: Runners) -> dict:
+    job_input = _read_input(TranscribeInput, job)
+    key = job_input.audioKey
+    if not own_voice_key(key, job["userId"]):
+        raise JobFailed("Invalid audio key.")
+    if runners.read_source is None:
+        raise JobFailed("This agents service can't read uploaded files.")
+    try:
+        try:
+            audio = runners.read_source(key, max_bytes=MAX_AUDIO_BYTES)
+        except SourceError as err:
+            raise JobFailed(str(err)) from err
+        text = runners.transcribe(job_input, audio, audio_mime(key), _step_reporter(db, job))
+    finally:
+        _delete_audio(runners, key)  # the clip is temporary: gone once the job is over
+    text = text.strip()
+    if not text:
+        raise JobFailed("No speech was found in the audio.")
+    return {"text": text}
+
+
+RUN = {
+    "plan": _run_plan,
+    "repurpose": _run_repurpose,
+    "review": _run_review,
+    "transcribe": _run_transcribe,
+}
 
 
 def process_job(db: Database, job: dict, runners: Runners) -> str:

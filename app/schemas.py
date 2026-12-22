@@ -1,6 +1,7 @@
 """Shapes passed between the jobs collection and the crew."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -122,6 +123,13 @@ class RepurposeInput(BaseModel):
         if (self.text is None) == (self.source is None):
             raise ValueError("needs either text or source")
         return self
+
+
+class TranscribeInput(BaseModel):
+    """jobs.input for a transcribe job, as written by POST /voice/transcribe in api/."""
+
+    audioKey: str = Field(min_length=1)  # noqa: N815 - api/ field name
+    style: Literal["roman", "native", "english"]
 
 
 class Cut(BaseModel):

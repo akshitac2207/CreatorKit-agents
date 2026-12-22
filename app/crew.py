@@ -20,6 +20,7 @@ from app.schemas import (
     RepurposeInput,
     ReviewInput,
     ScriptList,
+    TranscribeInput,
     WeeklyReview,
     WeekPlan,
 )
@@ -29,6 +30,7 @@ from app.voice import voice_brief
 PLAN_STEPS = ("trend-scout", "script-writer", "caption")
 REPURPOSE_STEPS = ("repurposer", "caption")
 REVIEW_STEPS = ("reviewer",)
+TRANSCRIBE_STEPS = ("transcribe",)
 
 # Called with a step key when that step starts.
 StepReporter = Callable[[str], None]
@@ -36,6 +38,8 @@ PlanRunner = Callable[[PlanInput, StepReporter], WeekPlan]
 # Gets the job input and the cleaned source text.
 RepurposeRunner = Callable[[RepurposeInput, str, StepReporter], DraftSet]
 ReviewRunner = Callable[[ReviewInput, StepReporter], WeeklyReview]
+# Gets the job input, the audio bytes and their MIME type; returns the transcript.
+TranscribeRunner = Callable[[TranscribeInput, bytes, str, StepReporter], str]
 
 
 # The Caption agent writes these with the caption, in both crews.

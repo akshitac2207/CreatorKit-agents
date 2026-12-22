@@ -11,10 +11,12 @@ from app.fake_crew import (
     make_fake_plan_runner,
     make_fake_repurpose_runner,
     make_fake_review_runner,
+    make_fake_transcribe_runner,
 )
 from app.jobs import Runners
 from app.redis_queue import RedisQueue
-from app.storage import make_source_reader
+from app.storage import make_source_deleter, make_source_reader
+from app.transcribe import make_transcribe_runner
 from app.worker import Worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -26,6 +28,7 @@ FAKE_MODEL_NAME = "fake-crew"
 def build_runners(settings: Settings) -> Runners:
     """The fake crews when USE_FAKE_CREW is on (no model calls), otherwise Gemini."""
     read_source = make_source_reader(settings)
+    delete_source = make_source_deleter(settings)
     if settings.use_fake_crew:
         log.warning("USE_FAKE_CREW is on: jobs get sample posts and no model is called.")
         delay = settings.fake_crew_delay_seconds
@@ -33,7 +36,9 @@ def build_runners(settings: Settings) -> Runners:
             plan=make_fake_plan_runner(delay),
             repurpose=make_fake_repurpose_runner(delay),
             review=make_fake_review_runner(delay),
+            transcribe=make_fake_transcribe_runner(delay),
             read_source=read_source,
+            delete_source=delete_source,
         )
     if not settings.gemini_api_key:
         raise RuntimeError(
@@ -50,7 +55,9 @@ def build_runners(settings: Settings) -> Runners:
         plan=make_plan_runner(*model),
         repurpose=make_repurpose_runner(*model),
         review=make_review_runner(*model),
+        transcribe=make_transcribe_runner(*model[:2], fallback_model=settings.llm_fallback_model),
         read_source=read_source,
+        delete_source=delete_source,
     )
 
 

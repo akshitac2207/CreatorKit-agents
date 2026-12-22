@@ -12,10 +12,12 @@ from app.crew import (
     PLAN_STEPS,
     REPURPOSE_STEPS,
     REVIEW_STEPS,
+    TRANSCRIBE_STEPS,
     PlanRunner,
     RepurposeRunner,
     ReviewRunner,
     StepReporter,
+    TranscribeRunner,
 )
 from app.review import PostStats, post_labels, post_stats
 from app.schemas import (
@@ -27,6 +29,7 @@ from app.schemas import (
     RepurposeInput,
     ReviewInput,
     Suggestion,
+    TranscribeInput,
     WeeklyReview,
     WeekPlan,
 )
@@ -369,5 +372,37 @@ def make_fake_review_runner(delay_seconds: float) -> ReviewRunner:
             if delay_seconds > 0:
                 time.sleep(delay_seconds / len(REVIEW_STEPS))
         return fake_review(review_input)
+
+    return run
+
+
+# A short sample per style, so screens can show what each style looks like.
+_SAMPLE_TRANSCRIPTS = {
+    "roman": (
+        "Namaste dosto, aaj main aapko ek simple tip bataunga. Roz subah ten minute walk karo "
+        "aur dekho kya change aata hai."
+    ),
+    "native": (
+        "नमस्ते दोस्तों, आज मैं आपको एक आसान टिप बताऊँगा। रोज़ सुबह दस मिनट वॉक करो और देखो क्या बदलता है।"
+    ),
+    "english": (
+        "Hi everyone, today I'll share one simple tip. Walk for ten minutes every morning "
+        "and see what changes."
+    ),
+}
+
+
+def make_fake_transcribe_runner(delay_seconds: float) -> TranscribeRunner:
+    def run(
+        job_input: TranscribeInput,
+        audio: bytes,
+        mime: str,
+        on_step: StepReporter = lambda _step: None,
+    ) -> str:
+        for step in TRANSCRIBE_STEPS:
+            on_step(step)
+            if delay_seconds > 0:
+                time.sleep(delay_seconds / len(TRANSCRIBE_STEPS))
+        return _SAMPLE_TRANSCRIPTS[job_input.style]
 
     return run
