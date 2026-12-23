@@ -27,6 +27,9 @@ GROQ_RETRY_DELAYS = (60.0,)
 # Less room than this would cut a week of posts off half way.
 MIN_REPLY_TOKENS = 2500
 SAFETY_TOKENS = 200
+# Now and then the model writes JSON that breaks the schema and Groq answers 400; asking again
+# usually works.
+BAD_JSON_TRIES = 3
 
 
 def estimate_tokens(value) -> int:
@@ -77,9 +80,19 @@ class GroqBackup:
         # One per call: jobs run side by side and each needs its own max_completion_tokens.
         llm = OpenAICompletion(**self._options, max_completion_tokens=room)
         log.info("Using the Groq backup (%s)", self.model)
+
+        def ask():
+            for tries_left in reversed(range(BAD_JSON_TRIES)):
+                try:
+                    return llm.call(messages, *args, **kwargs)
+                except Exception as err:
+                    if not tries_left or "json_validate_failed" not in str(err):
+                        raise
+                    log.warning("Groq returned invalid JSON; asking again")
+
         try:
             return call_with_retries(
-                lambda: llm.call(messages, *args, **kwargs),
+                ask,
                 delays=GROQ_RETRY_DELAYS,
                 sleep=self._sleep,
             )

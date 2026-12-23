@@ -43,7 +43,16 @@ def groq_server():
                 ],
                 "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
             }
-            data = json.dumps(answer if status == 200 else {"error": {"message": "no"}}).encode()
+            data = json.dumps(
+                answer
+                if status == 200
+                else {
+                    "error": {
+                        "message": "no",
+                        "code": "json_validate_failed" if status == 400 else "",
+                    }
+                }
+            ).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
@@ -111,6 +120,23 @@ def test_groq_waits_for_the_next_minute_when_it_is_over_its_limit(groq_server):
 
     assert waits == [60.0]
     assert len(groq_server.seen) == 4
+
+
+def test_groq_is_asked_again_when_its_json_breaks_the_schema(groq_server):
+    waits = []
+    groq_server.replies.append(400)
+
+    result = backup(groq_server, waits).call("hi", response_model=IdeaList)
+
+    assert result
+    assert (len(groq_server.seen), waits) == (2, [])
+
+
+def test_groq_gives_up_after_three_broken_answers(groq_server):
+    groq_server.replies.extend([400] * 5)
+    with pytest.raises(FallbackUnavailable):
+        backup(groq_server).call("hi", response_model=IdeaList)
+    assert len(groq_server.seen) == 3
 
 
 def test_a_groq_error_shows_the_original_gemini_error(groq_server):
