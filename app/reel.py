@@ -30,9 +30,39 @@ DISCLAIMER = "A guide to a better-informed post, not a promise of views."
 # Gemini takes videos up to about 20 MB inline; larger ones go through the Files API.
 INLINE_LIMIT_BYTES = 18 * 1024 * 1024
 FILE_READY_TIMEOUT_SECONDS = 180
+# Without a limit a request Gemini never answers would hold a worker thread forever.
+REQUEST_TIMEOUT_SECONDS = 75
+# With a fallback model set, a busy main model gets one quick retry before switching to it.
+RETRY_DELAYS_WITH_FALLBACK = (2.0,)
+TIMEOUT_MESSAGE = "Gemini took too long to watch this video. Please try again in a few minutes."
 
 StepReporter = Callable[[str], None]
 ReelRunner = Callable[[AnalyzeInput, bytes, StepReporter], ReelAnalysis]
+
+
+class ReelTimeout(Exception):
+    """Gemini never answered; the message is shown to the user."""
+
+
+def _timed_out(err: Exception) -> bool:
+    # httpx raises ReadTimeout and friends; Gemini itself answers 504 DEADLINE_EXCEEDED.
+    return "Timeout" in type(err).__name__ or getattr(err, "code", None) == 504
+
+
+def _once_more_on_timeout[T](call: Callable[[], T], again: Callable[[], T]) -> T:
+    """Run call(), then again() if Gemini doesn't answer in time."""
+    try:
+        return call()
+    except Exception as err:
+        if not _timed_out(err):
+            raise
+        log.warning("Gemini did not answer in time (%s); trying once more", type(err).__name__)
+    try:
+        return again()
+    except Exception as err:
+        if _timed_out(err):
+            raise ReelTimeout(TIMEOUT_MESSAGE) from err
+        raise
 
 
 def reach_score(signals: list[SignalScore]) -> int:
@@ -100,7 +130,10 @@ def make_reel_runner(
     from google import genai
     from google.genai import types
 
-    client = client or genai.Client(api_key=api_key)
+    client = client or genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_SECONDS * 1000),
+    )
 
     def _video_part(video: bytes, mime_type: str):
         if len(video) <= INLINE_LIMIT_BYTES:
@@ -136,11 +169,18 @@ def make_reel_runner(
                     model=_model_name(name), contents=[part, prompt], config=config
                 )
 
-            response = call_with_retries(
-                lambda: call(model),
-                (lambda: call(fallback_model)) if fallback_model else None,
-                sleep=sleep,
-            )
+            def busy_retries():
+                if not fallback_model:
+                    return call_with_retries(lambda: call(model), sleep=sleep)
+                return call_with_retries(
+                    lambda: call(model),
+                    lambda: call(fallback_model),
+                    delays=RETRY_DELAYS_WITH_FALLBACK,
+                    sleep=sleep,
+                )
+
+            # After a timeout go straight to the fallback model, or the same one without it.
+            response = _once_more_on_timeout(busy_retries, lambda: call(fallback_model or model))
             parsed = getattr(response, "parsed", None)
             if isinstance(parsed, ReelAnalysis):
                 return ReelAnalysis.model_validate(parsed.model_dump())

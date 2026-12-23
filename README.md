@@ -91,7 +91,9 @@ likes per reach from 0 to 100, each with the reason behind it (with timestamps) 
 The Reach Score is their weighted average, worked out in code: watch time 50%, sends 30%,
 likes 20%. It uses the `google-genai` client that `crewai[google-genai]` already installs.
 Videos are read from S3 or `LOCAL_UPLOAD_DIR` up to `MAX_VIDEO_MB` (default 100, keep it the
-same as in api/). With `USE_FAKE_CREW` on, scores come from the video's length and caption only
+same as in api/). Each request to Gemini is given 75 seconds. Set `LLM_FALLBACK_MODEL` (for example
+`gemini/gemini-3.5-flash-lite`): when the main model is busy or doesn't answer, the analysis
+switches to it after one retry. With `USE_FAKE_CREW` on, scores come from the video's length and caption only
 and say so.
 
 ## Redis (optional)

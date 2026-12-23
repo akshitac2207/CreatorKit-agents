@@ -21,7 +21,7 @@ from app.crew import (
     ReviewRunner,
     TranscribeRunner,
 )
-from app.reel import REEL_STEPS, ReelRunner, analysis_result
+from app.reel import REEL_STEPS, ReelRunner, ReelTimeout, analysis_result
 from app.resilience import BUSY_MESSAGE, is_overloaded
 from app.review import NEEDS_LOGS_MESSAGE, ReviewCheckFailed, check_review, has_logs, review_result
 from app.schemas import (
@@ -282,7 +282,10 @@ def _run_analyze(db: Database, job: dict, runners: Runners) -> dict:
         raise JobFailed(str(err)) from err
     if not video:
         raise JobFailed("The uploaded video is empty. Upload it again.")
-    analysis = runners.analyze(job_input, video, _step_reporter(db, job))
+    try:
+        analysis = runners.analyze(job_input, video, _step_reporter(db, job))
+    except ReelTimeout as err:
+        raise JobFailed(str(err)) from err
     return analysis_result(analysis, job_input)
 
 

@@ -10,6 +10,7 @@ from app.reel import (
     DISCLAIMER,
     INLINE_LIMIT_BYTES,
     REEL_STEPS,
+    TIMEOUT_MESSAGE,
     analysis_result,
     fake_reel,
     make_fake_reel_runner,
@@ -172,14 +173,44 @@ def test_runner_uploads_large_videos_and_deletes_them():
 
 def test_runner_falls_back_when_the_model_stays_busy():
     response = SimpleNamespace(parsed=analysis(), text="")
-    client = SimpleNamespace(
-        models=FakeModels([Busy(), Busy(), Busy(), Busy(), response]), files=FakeFiles()
-    )
+    client = SimpleNamespace(models=FakeModels([Busy(), Busy(), response]), files=FakeFiles())
     run = make_reel_runner(
         "gemini/main", "key", fallback_model="gemini/backup", client=client, sleep=lambda _s: None
     )
     run(AnalyzeInput.model_validate(analyze_input()), b"v", lambda _s: None)
-    assert client.models.calls == ["main"] * 4 + ["backup"]
+    assert client.models.calls == ["main", "main", "backup"]
+
+
+class ReadTimeout(Exception):
+    pass
+
+
+def test_runner_tries_once_more_when_gemini_does_not_answer():
+    response = SimpleNamespace(parsed=analysis(), text="")
+    client = SimpleNamespace(models=FakeModels([ReadTimeout(), response]), files=FakeFiles())
+    run = make_reel_runner("gemini-x", "key", client=client, sleep=lambda _s: None)
+    run(AnalyzeInput.model_validate(analyze_input()), b"v", lambda _s: None)
+    assert client.models.calls == ["gemini-x"] * 2
+
+
+def test_runner_switches_model_when_gemini_does_not_answer():
+    response = SimpleNamespace(parsed=analysis(), text="")
+    client = SimpleNamespace(models=FakeModels([ReadTimeout(), response]), files=FakeFiles())
+    run = make_reel_runner(
+        "gemini/main", "key", fallback_model="gemini/backup", client=client, sleep=lambda _s: None
+    )
+    run(AnalyzeInput.model_validate(analyze_input()), b"v", lambda _s: None)
+    assert client.models.calls == ["main", "backup"]
+
+
+def test_job_fails_clearly_when_gemini_never_answers(db, make_job):
+    client = SimpleNamespace(models=FakeModels([ReadTimeout(), ReadTimeout()]), files=FakeFiles())
+    run = make_reel_runner("gemini-x", "key", client=client, sleep=lambda _s: None)
+    job = make_job(type_="analyze", status="running", input_=analyze_input())
+    assert process_job(db, job, Runners(analyze=run, read_video=lambda key: b"v")) == "failed"
+    error = db.jobs.find_one({"_id": job["_id"]})["result"]["error"]
+    assert error == TIMEOUT_MESSAGE
+    assert len(client.models.calls) == 2
 
 
 def test_process_job_saves_the_reach_score(db, make_job):
