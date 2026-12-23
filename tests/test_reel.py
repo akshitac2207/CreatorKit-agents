@@ -1,8 +1,10 @@
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
 
+from app.config import load_settings
 from app.jobs import Runners, process_job
 from app.reel import (
     DISCLAIMER,
@@ -16,7 +18,7 @@ from app.reel import (
     reel_prompt,
 )
 from app.schemas import AnalyzeInput, ReelAnalysis, SignalScore
-from app.storage import SourceError, make_local_reader
+from app.storage import SourceError, make_source_reader, make_video_reader
 
 
 def analyze_input(**overrides) -> dict:
@@ -202,8 +204,9 @@ def test_process_job_fails_clearly_when_the_video_is_gone(db, make_job):
 
 def test_video_reader_allows_files_over_the_source_limit(tmp_path):
     (tmp_path / "v.mp4").write_bytes(b"0" * (3 * 1024 * 1024))
-    assert (
-        len(make_local_reader(str(tmp_path), max_bytes=5 * 1024 * 1024)("v.mp4")) == 3 * 1024 * 1024
-    )
+    settings = replace(load_settings(), s3_bucket=None, upload_dir=str(tmp_path), max_video_mb=5)
+    assert len(make_video_reader(settings)("v.mp4")) == 3 * 1024 * 1024
     with pytest.raises(SourceError, match="2 MB"):
-        make_local_reader(str(tmp_path))("v.mp4")
+        make_source_reader(settings)("v.mp4")
+    with pytest.raises(SourceError, match="1 MB"):
+        make_video_reader(replace(settings, max_video_mb=1))("v.mp4")

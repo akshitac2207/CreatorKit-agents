@@ -15,9 +15,11 @@ from app.crew import (
     PLAN_STEPS,
     REPURPOSE_STEPS,
     REVIEW_STEPS,
+    TRANSCRIBE_STEPS,
     PlanRunner,
     RepurposeRunner,
     ReviewRunner,
+    TranscribeRunner,
 )
 from app.reel import REEL_STEPS, ReelRunner, analysis_result
 from app.resilience import BUSY_MESSAGE, is_overloaded
@@ -30,16 +32,18 @@ from app.schemas import (
     PostDraft,
     RepurposeInput,
     ReviewInput,
+    TranscribeInput,
     WeekPlan,
 )
 from app.sources import MAX_SOURCE_CHARS, normalise, source_text
-from app.storage import SourceError, SourceReader
+from app.storage import MAX_AUDIO_BYTES, SourceDeleter, SourceError, SourceReader
+from app.transcribe import audio_mime, own_voice_key
 from app.voice import voice_warnings
 
 log = logging.getLogger(__name__)
 
 # Job types this service runs.
-SUPPORTED_TYPES = ["plan", "repurpose", "review", "analyze"]
+SUPPORTED_TYPES = ["plan", "repurpose", "review", "transcribe", "analyze"]
 # Plan jobs tell the Trend-scout which ideas the user posted recently, so it won't repeat them.
 IDEAS_LOOKBACK_DAYS = 14
 MAX_PREVIOUS_IDEAS = 60
@@ -48,6 +52,7 @@ STEPS = {
     "repurpose": REPURPOSE_STEPS,
     "review": REVIEW_STEPS,
     "analyze": REEL_STEPS,
+    "transcribe": TRANSCRIBE_STEPS,
 }
 
 
@@ -59,8 +64,10 @@ class Runners:
     repurpose: RepurposeRunner | None = None
     review: ReviewRunner | None = None
     analyze: ReelRunner | None = None
-    read_source: SourceReader | None = None  # for repurpose jobs with an uploaded file
     read_video: SourceReader | None = None  # for analyze jobs
+    transcribe: TranscribeRunner | None = None
+    read_source: SourceReader | None = None  # for repurpose jobs and transcribe audio
+    delete_source: SourceDeleter | None = None  # removes a transcribe job's audio when done
 
     @property
     def types(self) -> list[str]:
@@ -179,7 +186,7 @@ def _save_posts(
     inserted = db.posts.insert_many([_post_document(job, d, timestamp) for d in drafts])
     return [
         {
-            **draft.model_dump(),
+            **draft.model_dump(exclude_none=True),
             "postId": str(post_id),
             "voice_warnings": voice_warnings(draft, voice),
         }
@@ -244,6 +251,8 @@ def _run_repurpose(db: Database, job: dict, runners: Runners) -> dict:
     drafts: DraftSet = runners.repurpose(job_input, text, _step_reporter(db, job))
     posts = _save_posts(db, job, drafts.posts, job_input.voice)
     result = {"posts": posts, "sourceCharacters": len(text)}
+    if drafts.note:
+        result["note"] = drafts.note  # e.g. why there are fewer posts than requested
     if job_input.source:
         result["fileName"] = job_input.source.fileName
     return result
@@ -277,11 +286,40 @@ def _run_analyze(db: Database, job: dict, runners: Runners) -> dict:
     return analysis_result(analysis, job_input)
 
 
+def _delete_audio(runners: Runners, key: str) -> None:
+    if runners.delete_source is None:
+        return
+    try:
+        runners.delete_source(key)
+    except Exception:  # noqa: BLE001 - the API's sweep deletes it later; never fail the job
+        log.warning("Could not delete audio %s", key, exc_info=True)
+
+
+def _run_transcribe(db: Database, job: dict, runners: Runners) -> dict:
+    job_input = _read_input(TranscribeInput, job)
+    key = job_input.audioKey
+    if not own_voice_key(key, job["userId"]):
+        raise JobFailed("Invalid audio key.")
+    if runners.read_source is None:
+        raise JobFailed("This agents service can't read uploaded files.")
+    try:
+        try:
+            audio = runners.read_source(key, max_bytes=MAX_AUDIO_BYTES)
+        except SourceError as err:
+            raise JobFailed(str(err)) from err
+        text = runners.transcribe(job_input, audio, audio_mime(key), _step_reporter(db, job))
+    finally:
+        _delete_audio(runners, key)  # the clip is temporary: gone once the job is over
+    # Silence or unintelligible audio gives an empty transcript, which is a result, not a failure.
+    return {"text": text.strip()}
+
+
 RUN = {
     "plan": _run_plan,
     "repurpose": _run_repurpose,
     "review": _run_review,
     "analyze": _run_analyze,
+    "transcribe": _run_transcribe,
 }
 
 

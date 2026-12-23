@@ -4,9 +4,12 @@ import pytest
 from botocore.exceptions import ClientError
 
 from app.storage import (
+    MAX_AUDIO_BYTES,
     MAX_SOURCE_BYTES,
     SourceError,
+    make_local_deleter,
     make_local_reader,
+    make_s3_deleter,
     make_s3_reader,
 )
 
@@ -50,3 +53,43 @@ def test_s3_reader_gets_the_object_from_the_bucket():
     assert s3.calls == [("creatorkit-uploads", "uploads/u1/a.srt")]
     with pytest.raises(SourceError, match="not found"):
         read("uploads/u1/missing.srt")
+
+
+def test_readers_accept_a_larger_limit_for_audio(tmp_path):
+    (tmp_path / "clip.wav").write_bytes(b"x" * (MAX_SOURCE_BYTES + 10))
+    read = make_local_reader(str(tmp_path))
+
+    with pytest.raises(SourceError, match="2 MB"):
+        read("clip.wav")
+    assert len(read("clip.wav", max_bytes=MAX_AUDIO_BYTES)) == MAX_SOURCE_BYTES + 10
+    (tmp_path / "huge.wav").write_bytes(b"x" * (MAX_AUDIO_BYTES + 1))
+    with pytest.raises(SourceError, match="5 MB"):
+        read("huge.wav", max_bytes=MAX_AUDIO_BYTES)
+
+
+def test_local_deleter_removes_the_file_and_stays_inside_the_folder(tmp_path):
+    (tmp_path / "uploads").mkdir()
+    (tmp_path / "uploads" / "a.wav").write_bytes(b"audio")
+    (tmp_path / "secret.txt").write_bytes(b"no")
+    delete = make_local_deleter(str(tmp_path / "uploads"))
+
+    delete("a.wav")
+    delete("a.wav")  # already gone is fine
+    with pytest.raises(SourceError, match="Invalid"):
+        delete("../secret.txt")
+
+    assert not (tmp_path / "uploads" / "a.wav").exists()
+    assert (tmp_path / "secret.txt").exists()
+
+
+def test_s3_deleter_deletes_the_object():
+    class S3:
+        deleted = []
+
+        def delete_object(self, Bucket, Key):  # noqa: N803 - boto3's argument names
+            self.deleted.append((Bucket, Key))
+
+    s3 = S3()
+    make_s3_deleter("creatorkit-uploads", "eu-west-1", client=s3)("uploads/u1/voice/a.wav")
+
+    assert s3.deleted == [("creatorkit-uploads", "uploads/u1/voice/a.wav")]

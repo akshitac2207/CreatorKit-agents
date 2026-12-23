@@ -6,13 +6,72 @@ from app.schemas import BrandVoice, PostDraft
 
 NO_VOICE = "No brand voice set: write in a friendly, clear, direct tone."
 
+# How each non-English contentStyle is written, with two example lines for the model to match.
+STYLE_GUIDES = {
+    "hinglish": (
+        "Hinglish: Hindi written in Roman letters, mixed with English words the way Indian "
+        "creators write on Instagram",
+        [
+            "Aaj ka tip simple hai: roz 10 minute walk karo, fir dekho difference.",
+            "Yeh mistake mat karna, warna progress ruk jayegi.",
+        ],
+    ),
+    "tenglish": (
+        "Tenglish: Telugu written in Roman letters, mixed with English words the way Indian "
+        "creators write on Instagram",
+        [
+            "Ee roju tip chala simple: prathi roju 10 minutes walk cheyyandi.",
+            "Ee mistake cheyyakandi, lekapothe results randu.",
+        ],
+    ),
+    "hindi_script": (
+        "Hindi in Devanagari script",
+        [
+            "आज की टिप बहुत आसान है: रोज़ 10 मिनट वॉक करो, फ़र्क़ खुद दिखेगा।",
+            "यह गलती मत करना, वरना प्रोग्रेस रुक जाएगी।",
+        ],
+    ),
+    "telugu_script": (
+        "Telugu in Telugu script",
+        [
+            "ఈ రోజు టిప్ చాలా సింపుల్: ప్రతి రోజు 10 నిమిషాలు నడవండి.",
+            "ఈ తప్పు చేయకండి, లేకపోతే రిజల్ట్స్ రావు.",
+        ],
+    ),
+}
+
 
 def has_voice(voice: BrandVoice | None) -> bool:
     return bool(voice and (voice.tone or voice.samplePhrases or voice.wordsToAvoid))
 
 
-def voice_brief(voice: BrandVoice | None) -> str:
-    """Fills {voice} in every task description of both crews."""
+def style_brief(style: str) -> str:
+    """The content-style rules for a prompt; empty for English, which needs none."""
+    guide = STYLE_GUIDES.get(style)
+    if guide is None:
+        return ""
+    description, examples = guide
+    return (
+        f"- Content style: write everything the creator will read or say in {description}. "
+        "Example lines in this style: "
+        + " / ".join(f'"{line}"' for line in examples)
+        + ". Keep hashtags in English. Keep people's names, brand names and product terms "
+        "exactly as given, and keep platform names and other field values like day and "
+        "platform as they are."
+    )
+
+
+def voice_brief(voice: BrandVoice | None, style: bool = True) -> str:
+    """Fills {voice} in the task descriptions: tone, phrases, avoided words, content style.
+
+    style=False leaves the content style out (the weekly review stays in plain English).
+    """
+    brief = _voice_lines(voice)
+    extra = style_brief(voice.contentStyle) if voice and style else ""
+    return f"{brief}\n{extra}" if extra else brief
+
+
+def _voice_lines(voice: BrandVoice | None) -> str:
     if not has_voice(voice):
         return NO_VOICE
     lines = []

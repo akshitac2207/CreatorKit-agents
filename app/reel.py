@@ -77,7 +77,7 @@ def reel_prompt(job_input: AnalyzeInput) -> str:
         "- likes_per_reach: will viewers like it? Judge craft, emotion and clarity.\n\n"
         f"Creator niche: {job_input.niche or 'not set'}. Goal: {job_input.goal or 'grow reach'}.\n"
         f"Planned caption: {caption}\n"
-        f"{voice_brief(job_input.voice)}\n\n"
+        f"{voice_brief(job_input.voice, style=False)}\n\n"
         "Every reason must point at what is actually in this video, naming moments with "
         "timestamps like 0:03. Every fix must be one concrete edit the creator can make. "
         "Be honest: do not inflate scores and never promise views. Return exactly one entry "
