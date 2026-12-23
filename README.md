@@ -69,6 +69,9 @@ Set in `.env` (see `.env.example`). Never commit `.env`.
 | `GEMINI_API_KEY` | unless fake crew | | Gemini API key for the agents (https://aistudio.google.com/apikey). |
 | `LLM_MODEL` | | `gemini/gemini-3.8-flash` | Model for all agents, in CrewAI's `gemini/<model-name>` form (`.env.example` sets `gemini/gemini-3.1-flash-lite`). |
 | `LLM_FALLBACK_MODEL` | | (empty) | Optional second model, same form as `LLM_MODEL`. Used once for a call that still fails with 429 or 503 after 3 retries. |
+| `GROQ_API_KEY` | | (empty) | Optional last backup for the text agents, see [Busy model](#busy-model). Get one at https://console.groq.com/keys. |
+| `GROQ_MODEL` | | `openai/gpt-oss-120b` | Groq model for that backup. It must support strict structured outputs. |
+| `GROQ_TOKENS_PER_MINUTE` | | `8000` | Your Groq plan's tokens per minute for that model; requests are sized to fit it. |
 | `CREW_MAX_TOKENS` | | `16000` | Max output tokens per agent step. |
 | `USE_FAKE_CREW` | | `false` | `true` returns sample posts instead of calling Gemini. |
 | `FAKE_CREW_DELAY_SECONDS` | | `3` | How long a fake job takes. |
@@ -121,6 +124,13 @@ When Gemini answers 429 or 503, each model call is retried up to 3 times, waitin
 seconds. If it still fails and `LLM_FALLBACK_MODEL` is set, that call runs once on the fallback
 model. If that fails too, or no fallback is set, the job is marked `failed` with a message that
 says the model is busy. Other errors are not retried.
+
+The plan, repurpose and review agents also stop waiting for Gemini after 180 seconds and go
+straight to the fallback. With `GROQ_API_KEY` set they have one more backup, Groq, after
+`LLM_FALLBACK_MODEL`. Groq's free plan allows about 8,000 tokens a minute and 100 requests a day
+(see your limits at https://console.groq.com/settings/limits), so a long source is not sent to
+it, and the job then fails with the usual busy message. Transcribing and Reach Score always use
+Gemini.
 
 ## Run
 

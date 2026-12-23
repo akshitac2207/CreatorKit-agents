@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULT_LLM_MODEL = "gemini/gemini-3.8-flash"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
 # Repo-root local-storage/ (a stand-in for the S3 bucket), shared with api/.
 DEFAULT_UPLOAD_DIR = str(Path(__file__).resolve().parents[2] / "local-storage")
 
@@ -32,6 +33,10 @@ class Settings:
     upload_dir: str
     # Largest video an analyze job reads; keep it equal to MAX_VIDEO_MB in api/.
     max_video_mb: int = 100
+    # Optional last backup for the text agents (see groq.py).
+    groq_api_key: str | None = None
+    groq_model: str = DEFAULT_GROQ_MODEL
+    groq_tokens_per_minute: int = 8000
 
 
 def load_settings() -> Settings:
@@ -55,4 +60,7 @@ def load_settings() -> Settings:
         aws_region=os.getenv("AWS_REGION") or "us-east-1",
         upload_dir=os.getenv("LOCAL_UPLOAD_DIR") or DEFAULT_UPLOAD_DIR,
         max_video_mb=max(1, int(os.getenv("MAX_VIDEO_MB", "100"))),
+        groq_api_key=os.getenv("GROQ_API_KEY") or None,
+        groq_model=os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL,
+        groq_tokens_per_minute=int(os.getenv("GROQ_TOKENS_PER_MINUTE") or "8000"),
     )

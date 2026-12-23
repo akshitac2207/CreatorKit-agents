@@ -24,6 +24,10 @@ BUSY_MESSAGE = (
 )
 
 
+class FallbackUnavailable(Exception):
+    """The fallback can't take this call; the main model's own error is raised instead."""
+
+
 def _chain(err: BaseException):
     seen = set()
     while err is not None and id(err) not in seen:
@@ -43,18 +47,33 @@ def is_overloaded(err: BaseException) -> bool:
     return False
 
 
+def timed_out(err: BaseException) -> bool:
+    """True when the model never answered (httpx timeouts, or Gemini's own 504)."""
+    return any(
+        "Timeout" in type(e).__name__ or getattr(e, "code", None) == 504 for e in _chain(err)
+    )
+
+
 def call_with_retries[T](
     call: Callable[[], T],
     fallback: Callable[[], T] | None = None,
     delays: tuple[float, ...] = RETRY_DELAYS,
     sleep: Callable[[float], None] = time.sleep,
+    switch_on_timeout: bool = False,
 ) -> T:
-    """Run call(); on a 429/503 retry after each delay, then run fallback() once."""
+    """Run call(); on a 429/503 retry after each delay, then run fallback() once.
+
+    With switch_on_timeout, a call that is never answered goes straight to the fallback:
+    waiting out the same model again would take minutes.
+    """
     last_error: Exception | None = None
     for attempt in range(len(delays) + 1):
         try:
             return call()
         except Exception as err:
+            if switch_on_timeout and fallback is not None and timed_out(err):
+                last_error = err
+                break
             if not is_overloaded(err):
                 raise
             last_error = err
@@ -69,8 +88,12 @@ def call_with_retries[T](
                 sleep(delays[attempt])
     if fallback is None:
         raise last_error
-    log.warning("Model still busy after %d retries; trying the fallback model", len(delays))
-    return fallback()
+    log.warning("Model still failing (%s); trying the fallback model", type(last_error).__name__)
+    try:
+        return fallback()
+    except FallbackUnavailable as err:
+        log.warning("The fallback could not help: %s", err)
+        raise last_error from err
 
 
 def make_resilient(llm, fallback=None, delays=RETRY_DELAYS, sleep=time.sleep):
@@ -83,6 +106,7 @@ def make_resilient(llm, fallback=None, delays=RETRY_DELAYS, sleep=time.sleep):
             (lambda: fallback.call(*args, **kwargs)) if fallback is not None else None,
             delays,
             sleep,
+            switch_on_timeout=True,
         )
 
     # LLM objects are pydantic models, which refuse new attributes: set it on the instance.
