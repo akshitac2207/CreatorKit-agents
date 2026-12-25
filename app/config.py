@@ -4,6 +4,7 @@ from pathlib import Path
 
 DEFAULT_LLM_MODEL = "gemini/gemini-3.8-flash"
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+DEFAULT_OPENROUTER_MODELS = ("z-ai/glm-5.3:free", "nvidia/nemotron-3.5-super-vl:free")
 # Repo-root local-storage/ (a stand-in for the S3 bucket), shared with api/.
 DEFAULT_UPLOAD_DIR = str(Path(__file__).resolve().parents[2] / "local-storage")
 
@@ -12,6 +13,10 @@ def _bool(value: str | None, default: bool) -> bool:
     if value is None:
         return default
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _names(value: str | None) -> tuple[str, ...]:
+    return tuple(name.strip() for name in (value or "").split(",") if name.strip())
 
 
 @dataclass(frozen=True)
@@ -33,10 +38,12 @@ class Settings:
     upload_dir: str
     # Largest video an analyze job reads; keep it equal to MAX_VIDEO_MB in api/.
     max_video_mb: int = 100
-    # Optional last backup for the text agents (see groq.py).
+    # Optional free models that write before Gemini does (see providers.py).
     groq_api_key: str | None = None
     groq_model: str = DEFAULT_GROQ_MODEL
     groq_tokens_per_minute: int = 8000
+    openrouter_api_key: str | None = None
+    openrouter_models: tuple[str, ...] = DEFAULT_OPENROUTER_MODELS
 
 
 def load_settings() -> Settings:
@@ -63,4 +70,6 @@ def load_settings() -> Settings:
         groq_api_key=os.getenv("GROQ_API_KEY") or None,
         groq_model=os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL,
         groq_tokens_per_minute=int(os.getenv("GROQ_TOKENS_PER_MINUTE") or "8000"),
+        openrouter_api_key=os.getenv("OPENROUTER_API_KEY") or None,
+        openrouter_models=_names(os.getenv("OPENROUTER_MODELS")) or DEFAULT_OPENROUTER_MODELS,
     )

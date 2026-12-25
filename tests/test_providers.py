@@ -7,8 +7,8 @@ import pytest
 from google.genai import errors
 
 from app.config import load_settings
-from app.crew import build_llm, groq_factory
-from app.groq import GroqBackup
+from app.crew import FreeModels, build_llm
+from app.providers import NEXT_MINUTE, HostedModel, groq, openrouter
 from app.resilience import FallbackUnavailable, call_with_retries, make_resilient
 from app.schemas import IdeaList
 
@@ -38,7 +38,7 @@ def groq_server():
                     {
                         "index": 0,
                         "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": json.dumps(IDEAS)},
+                        "message": {"role": "assistant", "content": server.content},
                     }
                 ],
                 "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
@@ -64,7 +64,7 @@ def groq_server():
 
     server = HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    server.seen, server.replies = seen, replies
+    server.seen, server.replies, server.content = seen, replies, json.dumps(IDEAS)
     server.url = f"http://127.0.0.1:{server.server_port}/openai/v1"
     yield server
     server.shutdown()
@@ -72,10 +72,16 @@ def groq_server():
 
 
 def backup(server, waits=None, **options):
-    options = {"max_tokens": 16000, "tokens_per_minute": 8000, **options}
     sleep = (waits if waits is not None else []).append
-    return GroqBackup(
-        "openai/gpt-oss-120b", "groq-key", base_url=server.url, sleep=sleep, **options
+    return groq(
+        "openai/gpt-oss-120b",
+        "groq-key",
+        16000,
+        8000,
+        base_url=server.url,
+        retry_delays=NEXT_MINUTE,
+        sleep=sleep,
+        **options,
     )
 
 
@@ -108,8 +114,8 @@ def test_a_request_too_long_for_groq_is_not_sent(groq_server):
 
 
 def test_hindi_counts_as_more_tokens_than_english():
-    groq = GroqBackup("m", "k", 16000, 8000)
-    assert groq.reply_tokens("नमस्ते दोस्तों " * 50) < groq.reply_tokens("hello my friends " * 50)
+    model = groq("m", "k", 16000, 8000)
+    assert model.reply_tokens("नमस्ते दोस्तों " * 50) < model.reply_tokens("hello my friends " * 50)
 
 
 def test_groq_waits_for_the_next_minute_when_it_is_over_its_limit(groq_server):
@@ -162,36 +168,96 @@ def test_a_timeout_goes_straight_to_the_fallback_only_when_asked():
         call_with_retries(never_answers, lambda: "groq", sleep=waits.append)
 
 
-def test_gemini_then_its_fallback_then_groq(monkeypatch):
+def test_openrouter_sends_the_model_list_and_needs_the_schema(groq_server):
+    model = openrouter(("a:free", "b:free"), "or-key", 16000, 1.2, base_url=groq_server.url)
+
+    assert model.call("word " * 20000, response_model=IdeaList)  # far too long for Groq
+
+    [sent] = groq_server.seen
+    assert sent["auth"] == "Bearer or-key"
+    assert sent["models"] == ["a:free", "b:free"]
+    assert sent["provider"] == {"require_parameters": True}
+    assert sent["max_completion_tokens"] == 16000
+    assert sent["response_format"]["json_schema"]["schema"]
+
+
+@pytest.mark.parametrize("answer", ["not json", '{"ideas": [{"day": 1}]}', ""])
+def test_an_answer_that_breaks_the_schema_is_never_passed_on(groq_server, answer):
+    groq_server.content = answer
+    model = openrouter(("a:free",), "k", 16000, base_url=groq_server.url)
+    with pytest.raises(FallbackUnavailable):
+        model.call("hi", response_model=IdeaList)
+
+
+@pytest.fixture
+def tried(monkeypatch):
+    """Stands in for every model: records who was asked, and fails those in `tried.down`."""
     from crewai.llms.providers.gemini.completion import GeminiCompletion
 
-    tried = []
+    class Tried(list):
+        down = set()
 
-    def gemini_busy(self, *_args, **_kwargs):
-        tried.append(self.model)
-        raise busy()
+    order = Tried()
 
-    class Groq:
-        def call(self, *_args, **_kwargs):
-            tried.append("groq")
-            return "ok"
+    def ask(self, *_args, **_kwargs):
+        name = getattr(self, "name", None) or self.model
+        order.append(name)
+        if name in order.down:
+            raise FallbackUnavailable(name) if name in ("Groq", "OpenRouter") else busy()
+        return f"from {name}"
 
-    monkeypatch.setattr(GeminiCompletion, "call", gemini_busy)
-    monkeypatch.setattr("app.resilience.make_resilient.__defaults__", (None, (0.0,), lambda _s: 0))
+    monkeypatch.setattr(HostedModel, "call", ask)
+    monkeypatch.setattr(GeminiCompletion, "call", ask)
+    monkeypatch.setattr("app.resilience.make_resilient.__defaults__", (None, (), lambda _s: 0))
+    return order
 
-    llm = build_llm(
-        "gemini/gemini-main", "k", 100, fallback_model="gemini/gemini-lite", groq=lambda *_a: Groq()
+
+ALL = ["Groq", "OpenRouter", "gemini-main", "gemini-lite", "Groq"]
+
+
+@pytest.mark.parametrize("working", [0, 1, 2, 3])
+def test_each_model_takes_over_when_the_ones_before_it_fail(tried, working):
+    tried.down = set(ALL[:working])
+    free = FreeModels(groq_api_key="g", openrouter_api_key="o")
+    llm = build_llm("gemini/gemini-main", "k", 100, fallback_model="gemini/gemini-lite", free=free)
+
+    assert llm.call("hi") == f"from {ALL[working]}"
+    assert tried == ALL[: working + 1]
+
+
+def test_when_every_model_fails_the_job_sees_the_busy_error(tried):
+    tried.down = set(ALL)
+    free = FreeModels(groq_api_key="g", openrouter_api_key="o")
+    llm = build_llm("gemini/gemini-main", "k", 100, fallback_model="gemini/gemini-lite", free=free)
+
+    with pytest.raises(errors.ServerError):
+        llm.call("hi")
+    assert tried == ALL
+
+
+def test_models_without_a_key_are_skipped(tried):
+    assert build_llm("gemini/gemini-main", "k", 100).call("hi") == "from gemini-main"
+    only_openrouter = FreeModels(openrouter_api_key="o")
+    assert (
+        build_llm("gemini/gemini-main", "k", 100, free=only_openrouter).call("hi")
+        == "from OpenRouter"
     )
 
-    assert llm.call("hi") == "ok"
-    assert tried == ["gemini-main", "gemini-main", "gemini-lite", "groq"]
+
+def test_only_the_last_groq_try_waits(groq_server):
+    free = FreeModels(groq_api_key="g")
+    first = free.in_order(16000, None)[0]
+    assert first._retry_delays == ()
+    assert free.groq(16000, None, retry_delays=NEXT_MINUTE)._retry_delays == (60.0,)
 
 
-def test_groq_is_off_without_a_key(monkeypatch):
-    for name in ("GROQ_API_KEY", "GROQ_MODEL", "GROQ_TOKENS_PER_MINUTE"):
+def test_free_model_settings(monkeypatch):
+    names = ("GROQ_API_KEY", "GROQ_MODEL", "OPENROUTER_API_KEY", "OPENROUTER_MODELS")
+    for name in names:
         monkeypatch.delenv(name, raising=False)
     settings = load_settings()
-    assert groq_factory(settings.groq_model, settings.groq_api_key, 8000) is None
+    assert (settings.groq_api_key, settings.openrouter_api_key) == (None, None)
     assert settings.groq_model == "openai/gpt-oss-120b"
-    monkeypatch.setenv("GROQ_API_KEY", "k")
-    assert load_settings().groq_api_key == "k"
+    assert all(name.endswith(":free") for name in settings.openrouter_models)
+    monkeypatch.setenv("OPENROUTER_MODELS", "a:free, b:free")
+    assert load_settings().openrouter_models == ("a:free", "b:free")

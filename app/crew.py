@@ -5,15 +5,18 @@
 - review: Reviewer
 """
 
+import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from crewai import LLM, Agent, Crew, Process, Task
 from crewai.tasks.task_output import TaskOutput
 
-from app.groq import GroqBackup
+from app.config import DEFAULT_GROQ_MODEL, DEFAULT_OPENROUTER_MODELS
 from app.grounding import clip_quote, ground_cuts, thin_source_note
-from app.resilience import make_resilient
+from app.providers import NEXT_MINUTE, HostedModel, groq, openrouter
+from app.resilience import FallbackUnavailable, make_resilient
 from app.review import review_brief
 from app.schemas import (
     DAYS_PER_PLAN,
@@ -29,6 +32,8 @@ from app.schemas import (
     WeekPlan,
 )
 from app.voice import voice_brief
+
+log = logging.getLogger(__name__)
 
 # Progress keys per crew, in run order; the web app shows one row per step.
 PLAN_STEPS = ("trend-scout", "script-writer", "caption")
@@ -90,17 +95,56 @@ CREATIVE_TEMPERATURE = 1.2
 # Without a limit, a request Gemini never answers would hold the job for good.
 REQUEST_TIMEOUT_SECONDS = 180
 
-# Makes the Groq backup for a max_tokens and temperature (see groq_factory).
-GroqFactory = Callable[[int, float | None], GroqBackup]
+
+@dataclass(frozen=True)
+class FreeModels:
+    """The free hosted models that write before Gemini does; each one needs its own key."""
+
+    groq_api_key: str | None = None
+    groq_model: str = DEFAULT_GROQ_MODEL
+    groq_tokens_per_minute: int = 8000
+    openrouter_api_key: str | None = None
+    openrouter_models: tuple[str, ...] = DEFAULT_OPENROUTER_MODELS
+
+    def groq(self, max_tokens: int, temperature: float | None, **options) -> HostedModel | None:
+        if not self.groq_api_key:
+            return None
+        return groq(
+            self.groq_model,
+            self.groq_api_key,
+            max_tokens,
+            self.groq_tokens_per_minute,
+            temperature,
+            **options,
+        )
+
+    def in_order(self, max_tokens: int, temperature: float | None) -> list[HostedModel]:
+        models = [self.groq(max_tokens, temperature)]
+        if self.openrouter_api_key:
+            models.append(
+                openrouter(self.openrouter_models, self.openrouter_api_key, max_tokens, temperature)
+            )
+        return [m for m in models if m]
 
 
-def groq_factory(model: str, api_key: str | None, tokens_per_minute: int) -> GroqFactory | None:
-    """None without a key: Groq is optional."""
-    if not api_key:
-        return None
-    return lambda max_tokens, temperature: GroqBackup(
-        model, api_key, max_tokens, tokens_per_minute, temperature
-    )
+def _try_first(models: list[HostedModel], llm: LLM) -> LLM:
+    """Make llm.call ask each of models once, in order, before llm itself. Returns the same llm."""
+    own_call = llm.call
+
+    def call(*args, **kwargs):
+        for model in models:
+            try:
+                return model.call(*args, **kwargs)
+            except FallbackUnavailable as err:
+                log.warning("Trying the next model: %s", err)
+        return own_call(*args, **kwargs)
+
+    # As in make_resilient: pydantic models refuse new attributes.
+    object.__setattr__(llm, "call", call)
+    return llm
+
+
+NO_FREE_MODELS = FreeModels()
 
 
 def build_llm(
@@ -109,9 +153,12 @@ def build_llm(
     max_tokens: int,
     temperature: float | None = None,
     fallback_model: str | None = None,
-    groq: GroqFactory | None = None,
+    free: FreeModels = NO_FREE_MODELS,
 ) -> LLM:
-    """The model, retried on Gemini 429/503, then fallback_model, then Groq (each if set)."""
+    """Groq, OpenRouter, the Gemini model (retried on 429/503), fallback_model, then Groq again.
+
+    Each is skipped if it is not set. The last Groq try waits for its next minute.
+    """
 
     def make(name: str) -> LLM:
         # Pass the key explicitly: CrewAI would otherwise prefer GOOGLE_API_KEY if one is set.
@@ -123,11 +170,12 @@ def build_llm(
             client_params={"http_options": {"timeout": REQUEST_TIMEOUT_SECONDS * 1000}},
         )
 
-    backup = groq(max_tokens, temperature) if groq else None
+    backup = free.groq(max_tokens, temperature, retry_delays=NEXT_MINUTE)
     if fallback_model and fallback_model != model:
         # The fallback model gets one try, then Groq.
         backup = make_resilient(make(fallback_model), backup, delays=())
-    return make_resilient(make(model), backup)
+    llm = make_resilient(make(model), backup)
+    return _try_first(free.in_order(max_tokens, temperature), llm)
 
 
 def _caption_agent(llm: LLM) -> Agent:
@@ -223,10 +271,10 @@ def make_plan_runner(
     api_key: str,
     max_tokens: int,
     fallback_model: str | None = None,
-    groq: GroqFactory | None = None,
+    free: FreeModels = NO_FREE_MODELS,
 ) -> PlanRunner:
-    llm = build_llm(model, api_key, max_tokens, fallback_model=fallback_model, groq=groq)
-    creative_llm = build_llm(model, api_key, max_tokens, CREATIVE_TEMPERATURE, fallback_model, groq)
+    llm = build_llm(model, api_key, max_tokens, fallback_model=fallback_model, free=free)
+    creative_llm = build_llm(model, api_key, max_tokens, CREATIVE_TEMPERATURE, fallback_model, free)
 
     def run(plan_input: PlanInput, on_step: StepReporter = _ignore_step) -> WeekPlan:
         crew = build_plan_crew(llm, on_step, creative_llm)
@@ -380,9 +428,9 @@ def make_repurpose_runner(
     api_key: str,
     max_tokens: int,
     fallback_model: str | None = None,
-    groq: GroqFactory | None = None,
+    free: FreeModels = NO_FREE_MODELS,
 ) -> RepurposeRunner:
-    llm = build_llm(model, api_key, max_tokens, fallback_model=fallback_model, groq=groq)
+    llm = build_llm(model, api_key, max_tokens, fallback_model=fallback_model, free=free)
 
     def run(job_input: RepurposeInput, text: str, on_step: StepReporter = _ignore_step) -> DraftSet:
         crew = build_repurpose_crew(llm, on_step, source=text)
@@ -463,9 +511,9 @@ def make_review_runner(
     api_key: str,
     max_tokens: int,
     fallback_model: str | None = None,
-    groq: GroqFactory | None = None,
+    free: FreeModels = NO_FREE_MODELS,
 ) -> ReviewRunner:
-    llm = build_llm(model, api_key, max_tokens, fallback_model=fallback_model, groq=groq)
+    llm = build_llm(model, api_key, max_tokens, fallback_model=fallback_model, free=free)
 
     def run(review_input: ReviewInput, on_step: StepReporter = _ignore_step) -> WeeklyReview:
         crew = build_review_crew(llm)

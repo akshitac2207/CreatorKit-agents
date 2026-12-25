@@ -69,9 +69,11 @@ Set in `.env` (see `.env.example`). Never commit `.env`.
 | `GEMINI_API_KEY` | unless fake crew | | Gemini API key for the agents (https://aistudio.google.com/apikey). |
 | `LLM_MODEL` | | `gemini/gemini-3.8-flash` | Model for all agents, in CrewAI's `gemini/<model-name>` form (`.env.example` sets `gemini/gemini-3.1-flash-lite`). |
 | `LLM_FALLBACK_MODEL` | | (empty) | Optional second model, same form as `LLM_MODEL`. Used once for a call that still fails with 429 or 503 after 3 retries. |
-| `GROQ_API_KEY` | | (empty) | Optional last backup for the text agents, see [Busy model](#busy-model). Get one at https://console.groq.com/keys. |
-| `GROQ_MODEL` | | `openai/gpt-oss-120b` | Groq model for that backup. It must support strict structured outputs. |
+| `GROQ_API_KEY` | | (empty) | Optional. Groq then writes first, see [Which model writes](#which-model-writes). Key: https://console.groq.com/keys. |
+| `GROQ_MODEL` | | `openai/gpt-oss-120b` | Groq model. It must support strict structured outputs. |
 | `GROQ_TOKENS_PER_MINUTE` | | `8000` | Your Groq plan's tokens per minute for that model; requests are sized to fit it. |
+| `OPENROUTER_API_KEY` | | (empty) | Optional. OpenRouter then writes when Groq can't. Key: https://openrouter.ai/keys. |
+| `OPENROUTER_MODELS` | | `z-ai/glm-5.3:free,nvidia/nemotron-3.5-super-vl:free` | Tried in order, comma-separated. Ids ending in `:free` cost nothing; each must support structured outputs. |
 | `CREW_MAX_TOKENS` | | `16000` | Max output tokens per agent step. |
 | `USE_FAKE_CREW` | | `false` | `true` returns sample posts instead of calling Gemini. |
 | `FAKE_CREW_DELAY_SECONDS` | | `3` | How long a fake job takes. |
@@ -126,11 +128,19 @@ model. If that fails too, or no fallback is set, the job is marked `failed` with
 says the model is busy. Other errors are not retried.
 
 The plan, repurpose and review agents also stop waiting for Gemini after 180 seconds and go
-straight to the fallback. With `GROQ_API_KEY` set they have one more backup, Groq, after
-`LLM_FALLBACK_MODEL`. Groq's free plan allows about 8,000 tokens a minute and 100 requests a day
-(see your limits at https://console.groq.com/settings/limits), so a long source is not sent to
-it, and the job then fails with the usual busy message. Transcribing and Reach Score always use
-Gemini.
+straight to the fallback. Transcribing and Reach Score always use Gemini.
+
+## Which model writes
+
+The plan, repurpose and review agents ask these in order, for each step, and take the first
+usable answer. A model without a key is skipped, so with neither key set only Gemini is used.
+
+1. **Groq.** Free plan: 8,000 tokens a minute and 100 requests a day
+   (https://console.groq.com/settings/limits). A source too long for that is not sent to it.
+2. **OpenRouter.** Free models: 20 requests a minute and 50 a day. Free hosts may train on what
+   they are sent; https://openrouter.ai/settings/privacy decides which hosts are allowed.
+3. **Gemini**, with the retries above, then `LLM_FALLBACK_MODEL`.
+4. **Groq** once more, after waiting for its next minute.
 
 ## Run
 

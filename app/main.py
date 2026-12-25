@@ -5,7 +5,7 @@ from datetime import timedelta
 from fastapi import FastAPI
 
 from app.config import Settings, load_settings
-from app.crew import groq_factory, make_plan_runner, make_repurpose_runner, make_review_runner
+from app.crew import FreeModels, make_plan_runner, make_repurpose_runner, make_review_runner
 from app.db import connect
 from app.fake_crew import (
     make_fake_plan_runner,
@@ -54,7 +54,13 @@ def build_runners(settings: Settings) -> Runners:
         settings.gemini_api_key,
         settings.crew_max_tokens,
         settings.llm_fallback_model,
-        groq_factory(settings.groq_model, settings.groq_api_key, settings.groq_tokens_per_minute),
+        FreeModels(
+            settings.groq_api_key,
+            settings.groq_model,
+            settings.groq_tokens_per_minute,
+            settings.openrouter_api_key,
+            settings.openrouter_models,
+        ),
     )
     return Runners(
         plan=make_plan_runner(*model),
